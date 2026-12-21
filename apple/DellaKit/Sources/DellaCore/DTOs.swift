@@ -127,6 +127,15 @@ public struct MessageDTO: Decodable, Sendable, Identifiable, Equatable, Hashable
     public let proposal: ProposalDTO?
     public let proposalState: String?
     public let createdAt: String
+    // Gate B1 (optional so Gate A payloads still decode)
+    public let conversationId: String?
+    public let status: String?
+    public let runId: String?
+    public let sources: [SourceRefDTO]?
+    public let attachments: [ArtifactDTO]?
+
+    /// pending/processing replies are still being generated.
+    public var isGenerating: Bool { status == "pending" || status == "processing" }
 }
 
 public struct ConfirmResultDTO: Decodable, Sendable {

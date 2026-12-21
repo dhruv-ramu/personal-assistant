@@ -31,6 +31,7 @@ targets:
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         ITSAppUsesNonExemptEncryption: false
+        NSMicrophoneUsageDescription: Della records voice notes only while you hold the record screen open. Recordings are sent to your own Della server.
         # Allows http://localhost for the simulator talking to the local dev server only.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true

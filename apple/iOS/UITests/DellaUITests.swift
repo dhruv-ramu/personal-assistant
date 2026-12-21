@@ -29,8 +29,12 @@ final class DellaUITests: XCTestCase {
         sleep(1)
         snap(app, "02-today")
 
-        // Chat: send, wait for mock reply, confirm the proposal
+        // Chat: conversation list -> new chat -> send -> streamed mock reply -> confirm the proposal
         app.tabBars.buttons["Chat"].tap()
+        let newChat = app.buttons["New Chat"]
+        XCTAssertTrue(newChat.waitForExistence(timeout: 10))
+        snap(app, "03a-chat-list")
+        newChat.tap()
         let composer = app.descendants(matching: .any)["composer"]
         XCTAssertTrue(composer.waitForExistence(timeout: 10))
         composer.tap()

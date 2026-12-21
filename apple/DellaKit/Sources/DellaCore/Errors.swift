@@ -15,6 +15,10 @@ public enum DellaError: Error, Equatable, Sendable {
     case validation(String)
     case server(code: String, traceId: String?)
     case decoding
+    case providerNotConfigured(String)
+    case transcriptionNotConfigured(String)
+    case budgetExhausted(String)
+    case busy(String)
 
     public var userMessage: String {
         switch self {
@@ -31,6 +35,7 @@ public enum DellaError: Error, Equatable, Sendable {
         case .validation(let m): m
         case .server(_, let trace): "Something went wrong on the server\(trace.map { " (trace \($0.prefix(8)))" } ?? "")."
         case .decoding: "Della received a response this app version doesn't understand."
+        case .providerNotConfigured(let m), .transcriptionNotConfigured(let m), .budgetExhausted(let m), .busy(let m): m
         }
     }
 

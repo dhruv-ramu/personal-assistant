@@ -57,6 +57,8 @@ final class SettingsViewModel {
     var integrations: LoadState<[IntegrationDTO]> = .idle
     var devices: [DeviceDTO] = []
     var readiness: NotificationReadiness = .notConfigured
+    var ai: AIStatusDTO?
+    var usage: AIUsageDTO?
     var error: DellaError?
 
     func load(_ app: AppModel) async {
@@ -70,6 +72,8 @@ final class SettingsViewModel {
             integrations = .loaded(ints)
             devices = devs
             readiness = await app.notifications.readiness(serverPushConfigured: notif.serverPush == "configured")
+            ai = try? await api.aiStatus()
+            usage = try? await api.aiUsage()
         } catch let e as DellaError { app.report(e); integrations = .failed(e) } catch { integrations = .failed(.decoding) }
     }
 
@@ -107,6 +111,24 @@ struct SettingsView: View {
                     }
                 } header: { Text("Integrations") } footer: {
                     Text("Nothing is connected in this version. Della will show when each source last synced.")
+                }
+                Section {
+                    if let ai = model.ai {
+                        let lane = ai.lanes["balanced"]
+                        LabeledContent("Chat model", value: lane?.ready == true
+                                       ? (lane?.isMock == true ? "Development mock" : (lane?.model ?? "Configured"))
+                                       : "Not configured")
+                        if let lane, !lane.ready, let m = lane.message { Text(m).font(.caption).foregroundStyle(.secondary) }
+                        LabeledContent("Images", value: lane?.vision == true && lane?.isMock != true ? "Supported" : (lane?.isMock == true ? "Mock (not analyzed)" : "Not available"))
+                        LabeledContent("PDF text", value: "On server · no OCR")
+                        LabeledContent("Voice transcription", value: ai.features.transcription.ready
+                                       ? (ai.features.transcription.isMock == true ? "Mock" : "Configured") : "Not configured")
+                        LabeledContent("Budget left this month", value: "$" + ai.budget.remainingMonthUsd)
+                    } else {
+                        LoadingSkeleton(rows: 2)
+                    }
+                } header: { Text("AI status") } footer: {
+                    Text(model.usage?.note ?? "AI keys live only on your server; this app never sees them.")
                 }
                 Section {
                     LabeledContent("Device permission", value: model.readiness.label)

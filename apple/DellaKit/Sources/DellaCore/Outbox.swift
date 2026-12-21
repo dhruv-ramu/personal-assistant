@@ -12,10 +12,15 @@ public struct OutboxEntry: Codable, Sendable, Identifiable, Equatable {
     public var state: State
     public var attempts: Int
     public var lastError: String?
+    // Gate B1: nil conversation = "start a new conversation"; attachments already uploaded.
+    public var conversationId: String?
+    public var attachmentIds: [String]?
 }
 
 public protocol MessageOutbox: Sendable {
     func enqueue(body: String, domain: String) async throws -> OutboxEntry
+    func enqueue(body: String, domain: String, conversationId: String?, attachmentIds: [String]) async throws -> OutboxEntry
+    func assignConversation(_ id: UUID, conversationId: String) async
     func pending() async -> [OutboxEntry]
     func markSending(_ id: UUID) async
     func markFailed(_ id: UUID, error: String) async
@@ -46,8 +51,17 @@ public actor FileMessageOutbox: MessageOutbox {
     }
 
     public func enqueue(body: String, domain: String) throws -> OutboxEntry {
+        try enqueue(body: body, domain: domain, conversationId: nil, attachmentIds: [])
+    }
+
+    public func assignConversation(_ id: UUID, conversationId: String) {
+        update(id) { $0.conversationId = conversationId }
+    }
+
+    public func enqueue(body: String, domain: String, conversationId: String?, attachmentIds: [String]) throws -> OutboxEntry {
         let e = OutboxEntry(id: UUID(), sequence: nextSequence, body: body, domain: domain,
-                            createdLocallyAt: Date(), state: .pending, attempts: 0, lastError: nil)
+                            createdLocallyAt: Date(), state: .pending, attempts: 0, lastError: nil,
+                            conversationId: conversationId, attachmentIds: attachmentIds)
         nextSequence += 1
         entries.append(e)
         try persist()

@@ -92,7 +92,163 @@ public actor DellaAPI {
         let _: [String: Bool] = try await call("POST", "/v1/auth/logout", body: [String: String]())
     }
 
+    // MARK: Gate B1 — conversations, turns, runs
+
+    public func conversations(cursor: String? = nil, limit: Int = 30) async throws -> (items: [ConversationDTO], next: String?) {
+        var q = [URLQueryItem(name: "limit", value: String(limit))]
+        if let cursor { q.append(URLQueryItem(name: "cursor", value: cursor)) }
+        let env: Envelope<[ConversationDTO]> = try await callEnvelope("GET", "/v1/chat/conversations", query: q)
+        if case .string(let c) = env.meta.nextCursor { return (env.data, c) }
+        return (env.data, nil)
+    }
+
+    public func renameConversation(id: String, title: String) async throws -> ConversationDTO {
+        try await call("PATCH", "/v1/chat/conversations/\(id)", body: ["title": title])
+    }
+
+    public func archiveConversation(id: String) async throws -> ConversationDTO {
+        try await call("PATCH", "/v1/chat/conversations/\(id)", body: ["archived": true])
+    }
+
+    public func conversationMessages(id: String, beforeSeq: Int? = nil, limit: Int = 50) async throws -> [MessageDTO] {
+        var q = [URLQueryItem(name: "limit", value: String(limit))]
+        if let beforeSeq { q.append(URLQueryItem(name: "before_seq", value: String(beforeSeq))) }
+        return try await call("GET", "/v1/chat/conversations/\(id)/messages", query: q)
+    }
+
+    /// Idempotent: the same `clientEventId` always maps to the same run, so retries after a lost
+    /// response never start a second (paid) generation.
+    public func submitTurn(_ turn: TurnRequest) async throws -> TurnReceiptDTO {
+        try await call("POST", "/v1/chat/turns", body: turn, headers: ["Idempotency-Key": "turn:\(turn.clientEventId)"])
+    }
+
+    public func runStatus(id: String) async throws -> RunStatusDTO { try await call("GET", "/v1/chat/runs/\(id)") }
+
+    public func cancelRun(id: String) async throws {
+        let _: [String: String] = try await call("POST", "/v1/chat/runs/\(id)/cancel", body: [String: String]())
+    }
+
+    /// Server-sent events after `after`. Bearer auth in the header, never in the URL.
+    public func runEvents(id: String, after: Int) async throws -> AsyncThrowingStream<RunEvent, Error> {
+        guard let session else { throw DellaError.notPaired }
+        var request = try makeRequest("GET", "/v1/chat/runs/\(id)/events",
+                                      query: [URLQueryItem(name: "after", value: String(after))], body: nil, headers: [:])
+        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        request.setValue("Bearer \(try await session.accessToken(api: self))", forHTTPHeaderField: "Authorization")
+        request.timeoutInterval = 120
+        let result: (status: Int, lines: AsyncThrowingStream<String, Error>)
+        do { result = try await transport.lines(request) } catch let e as URLError { throw map(e) }
+        if result.status == 401 { throw DellaError.sessionExpired }
+        if result.status == 404 { throw DellaError.notFound }
+        guard result.status == 200 else { throw DellaError.server(code: "http_\(result.status)", traceId: nil) }
+        let lines = result.lines
+        return AsyncThrowingStream { c in
+            let task = Task {
+                var parser = SSEParser()
+                do {
+                    for try await line in lines {
+                        if let e = parser.feed(line) {
+                            c.yield(e)
+                            if e.isTerminal { break }
+                        }
+                    }
+                    c.finish()
+                } catch let e as URLError {
+                    c.finish(throwing: DellaError.offline)
+                    _ = e
+                } catch {
+                    c.finish(throwing: error)
+                }
+            }
+            c.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    // MARK: Gate B1 — attachments and transcription
+
+    public func uploadArtifact(data: Data, filename: String, domain: String = "personal", idempotencyKey: String,
+                               progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> ArtifactDTO {
+        guard let session else { throw DellaError.notPaired }
+        var allowRefresh = true
+        while true {
+            var request = try makeRequest("POST", "/v1/artifacts/uploads",
+                                          query: [URLQueryItem(name: "filename", value: filename),
+                                                  URLQueryItem(name: "security_domain", value: domain)],
+                                          body: nil, headers: ["Idempotency-Key": idempotencyKey,
+                                                               "X-Content-SHA256": Hashing.sha256Hex(data)])
+            request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+            request.setValue("Bearer \(try await session.accessToken(api: self))", forHTTPHeaderField: "Authorization")
+            request.timeoutInterval = 300
+            let response: HTTPResponse
+            do { response = try await transport.upload(request, body: data, progress: progress) } catch let e as URLError { throw map(e) }
+            if response.status == 401, allowRefresh, errorBody(response)?.error.code == "token_expired" {
+                allowRefresh = false
+                await session.invalidateAccessToken()
+                continue
+            }
+            return try decode(response)
+        }
+    }
+
+    public func artifact(id: String) async throws -> ArtifactDTO { try await call("GET", "/v1/artifacts/\(id)") }
+
+    public func artifactContent(id: String) async throws -> Data {
+        guard let session else { throw DellaError.notPaired }
+        var request = try makeRequest("GET", "/v1/artifacts/\(id)/content", query: [], body: nil, headers: [:])
+        request.setValue("Bearer \(try await session.accessToken(api: self))", forHTTPHeaderField: "Authorization")
+        let r = try await send(request)
+        guard (200..<300).contains(r.status) else {
+            let _: [String: String] = try decode(r)
+            throw DellaError.decoding
+        }
+        return r.body
+    }
+
+    public func deleteArtifact(id: String) async throws {
+        let _: [String: AnyCodableValue] = try await call("DELETE", "/v1/artifacts/\(id)")
+    }
+
+    public func requestTranscription(artifactId: String) async throws -> TranscriptionDTO {
+        try await call("POST", "/v1/audio/transcriptions", body: ["artifact_id": artifactId],
+                       headers: ["Idempotency-Key": "transcribe:\(artifactId)"])
+    }
+
+    public func transcription(id: String) async throws -> TranscriptionDTO { try await call("GET", "/v1/audio/transcriptions/\(id)") }
+
+    public func aiStatus() async throws -> AIStatusDTO { try await call("GET", "/v1/ai/status") }
+    public func aiUsage() async throws -> AIUsageDTO { try await call("GET", "/v1/ai/usage") }
+
     // MARK: plumbing
+
+    private func callEnvelope<T: Decodable & Sendable>(_ method: String, _ path: String, query: [URLQueryItem]) async throws -> Envelope<T> {
+        guard let session else { throw DellaError.notPaired }
+        var allowRefresh = true
+        while true {
+            var request = try makeRequest(method, path, query: query, body: nil, headers: [:])
+            request.setValue("Bearer \(try await session.accessToken(api: self))", forHTTPHeaderField: "Authorization")
+            let response = try await send(request)
+            if response.status == 401, allowRefresh, errorBody(response)?.error.code == "token_expired" {
+                allowRefresh = false
+                await session.invalidateAccessToken()
+                continue
+            }
+            if (200..<300).contains(response.status) {
+                do { return try decoder.decode(Envelope<T>.self, from: response.body) } catch { throw DellaError.decoding }
+            }
+            let _: [String: String] = try decode(response)
+            throw DellaError.decoding
+        }
+    }
+
+    private func map(_ e: URLError) -> DellaError {
+        switch e.code {
+        case .serverCertificateUntrusted, .serverCertificateHasBadDate, .serverCertificateNotYetValid,
+             .serverCertificateHasUnknownRoot, .clientCertificateRejected, .secureConnectionFailed:
+            return .invalidServerCertificate
+        default:
+            return .offline
+        }
+    }
 
     private func call<T: Decodable & Sendable>(_ method: String, _ path: String, query: [URLQueryItem] = [],
                                                auth: Bool = true, headers: [String: String] = [:]) async throws -> T {
@@ -171,9 +327,14 @@ public actor DellaAPI {
         case (401, "pairing_failed"): throw DellaError.pairingFailed
         case (401, "device_revoked"), (401, "refresh_reuse"): throw DellaError.deviceRevoked
         case (401, _): throw DellaError.sessionExpired
+        case (429, "too_many_active_runs"): throw DellaError.busy(err?.error.message ?? "Della is still answering.")
         case (429, _): throw DellaError.rateLimited(retryAfterSeconds: r.headers["retry-after"].flatMap(Int.init))
         case (409, _): throw DellaError.conflict(code: code)
         case (404, _): throw DellaError.notFound
+        case (402, _): throw DellaError.budgetExhausted(err?.error.message ?? "The AI budget is used up.")
+        case (503, "provider_not_configured"): throw DellaError.providerNotConfigured(err?.error.message ?? "AI isn't configured on the server.")
+        case (503, "transcription_not_configured"): throw DellaError.transcriptionNotConfigured(err?.error.message ?? "Transcription isn't configured.")
+        case (415, _): throw DellaError.validation(err?.error.message ?? "This file type isn't supported.")
         case (403, _), (422, _): throw DellaError.validation(err?.error.message ?? "The request was rejected.")
         default: throw DellaError.server(code: code, traceId: err?.meta?.traceId)
         }

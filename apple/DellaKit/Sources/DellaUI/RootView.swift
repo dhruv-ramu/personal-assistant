@@ -39,7 +39,7 @@ struct MainTabs: View {
                 Tab("Today", systemImage: "sun.max", value: .today) {
                     TodayView(openTasks: { tab = .tasks }, openSettings: { showSettings = true })
                 }
-                Tab("Chat", systemImage: "bubble.left.and.bubble.right", value: .chat) { ChatView() }
+                Tab("Chat", systemImage: "bubble.left.and.bubble.right", value: .chat) { ConversationListView() }
                 Tab("Tasks", systemImage: "checklist", value: .tasks) { TasksView() }
                 Tab("Memory", systemImage: "brain", value: .memory) { MemoryView() }
                 Tab("People", systemImage: "person.2", value: .people) { PeopleView() }
