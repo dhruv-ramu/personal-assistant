@@ -20,3 +20,15 @@ Scope: local/dev stack, single owner, no external integrations. Production harde
 | Default credentials in prod | `Settings` refuses production with dev secret, example DB password, bootstrap on, missing monitor token, wildcard CORS | Secrets file outside Git with mode 600 |
 | Unlimited LLM bill | Only the mock provider exists; budget settings defined | Enforcement + accounting: Gate B |
 | UCSD ResNet policy | Nothing listens on the campus network; dev binds loopback | Cloud VPS only |
+
+## Gate B1 additions
+| Threat | Control | Residual / later |
+|---|---|---|
+| Provider key exposure | Keys only in server env; `SecretStr`; never in responses/logs (B1-03); app never sees them | Secret manager in Gate F |
+| Runaway AI spend | Conservative per-turn reservation under a per-owner lock; daily/monthly caps; 1 concurrent run; 12 turns/min; max output tokens; no automatic regeneration | Provider-side hard limit is the real cap — owner must set it |
+| Duplicate paid generation | Idempotent turns; provider called once per run; reclaimed runs → `interrupted` | Network failure after provider acceptance may still bill once without a reply |
+| Prompt injection via PDFs/images/transcripts | Wrapped as untrusted data, system rules forbid acting on it; only `propose_task` exists and it only proposes; owner confirms | Model compliance with real providers unverified until keys exist |
+| Malicious uploads | Byte sniffing, executable/archive rejection, size caps on real bytes, Pillow pixel cap, pypdf with encryption refusal, mutagen/wave validation, generated storage keys, path containment | No AV scanning (low risk: files are never executed or served inline) |
+| Attachment exfiltration | Bearer + domain check on every download; `attachment` disposition; no public URLs | — |
+| Cross-domain context leakage | Context built only from the conversation's own domain + explicitly attached, same-domain artifacts (B1-22) | — |
+| SSE stream after revocation | Session re-validated every 30 s; streams capped at 10 min | Up to 30 s of already-authorised events |

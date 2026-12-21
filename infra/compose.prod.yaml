@@ -9,6 +9,10 @@ services:
     environment:
       DELLA_ENV: production
       DELLA_BOOTSTRAP_ALLOWED: "false"
+  ai-worker:
+    environment:
+      DELLA_ENV: production
+      DELLA_BOOTSTRAP_ALLOWED: "false"
   scheduler:
     environment:
       DELLA_ENV: production

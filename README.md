@@ -4,9 +4,11 @@ A single-owner personal assistant: a native SwiftUI iPhone app, backed by a smal
 FastAPI + PostgreSQL server with a durable reminder engine. You message Della like a person;
 deterministic, tested code (not the language model) persists, schedules and audits everything.
 
-**Status: Gate A (foundation).** Pairing, device sessions, tasks, chat with a clearly-labelled
-*development mock model*, durable jobs, and a SwiftUI app shell. No real AI, no push notifications
-and no integrations are connected yet — the app says so wherever it matters. See
+**Status: Gate B1 code complete.** Conversations with streamed replies, photo/PDF/voice-note
+attachments, transcription, budget accounting, on top of Gate A (pairing, tasks, durable jobs).
+Replies come from a clearly-labelled **mock model** until you add an AI key on the server
+([`docs/ai_provider_setup.md`](docs/ai_provider_setup.md)); no live provider has been called yet.
+Push notifications and integrations are not connected. See
 [`docs/plan.md`](docs/plan.md) and [`docs/build_report.md`](docs/build_report.md).
 
 | Document | Purpose |
@@ -29,7 +31,8 @@ curl -s localhost:8000/health/ready
 
 make bootstrap          # creates the single owner, prints a one-time code (10 min, single use)
 make seed               # optional: synthetic [Sample] tasks
-make demo               # scripted acceptance demo (pair, task, chat, restart, mock reminder)
+make demo               # Gate A demo (pair, task, chat, restart, mock reminder)
+./scripts/demo_gate_b1.sh  # Gate B1 demo (streamed chat, PDF pages, uploads, transcription)
 ```
 
 ### Run the iPhone app (simulator)

@@ -15,6 +15,19 @@ x-backend: &backend
     DELLA_SECRET_KEY: ${DELLA_SECRET_KEY:-dev-only-insecure-secret-change-me-0000000000}
     DELLA_MONITOR_TOKEN: ${DELLA_MONITOR_TOKEN:-}
     DELLA_AI_PROVIDER: ${DELLA_AI_PROVIDER:-mock}
+    ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    DELLA_MODEL_LANE_FAST: ${DELLA_MODEL_LANE_FAST:-}
+    DELLA_MODEL_LANE_BALANCED: ${DELLA_MODEL_LANE_BALANCED:-}
+    DELLA_MODEL_LANE_DEEP: ${DELLA_MODEL_LANE_DEEP:-}
+    DELLA_CHAT_EFFORT: ${DELLA_CHAT_EFFORT:-}
+    DELLA_MAX_CHAT_OUTPUT_TOKENS: ${DELLA_MAX_CHAT_OUTPUT_TOKENS:-2048}
+    DELLA_DAILY_AI_BUDGET_USD: ${DELLA_DAILY_AI_BUDGET_USD:-0.60}
+    DELLA_MONTHLY_AI_BUDGET_USD: ${DELLA_MONTHLY_AI_BUDGET_USD:-18.00}
+    DELLA_TRANSCRIPTION_PROVIDER: ${DELLA_TRANSCRIPTION_PROVIDER:-disabled}
+    OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    DELLA_TRANSCRIPTION_MODEL_ID: ${DELLA_TRANSCRIPTION_MODEL_ID:-}
+    DELLA_TRANSCRIPTION_USD_PER_MINUTE: ${DELLA_TRANSCRIPTION_USD_PER_MINUTE:-}
+    DELLA_BLOB_DIR: /var/lib/della/blobs
     DELLA_DEFAULT_TIMEZONE: ${DELLA_DEFAULT_TIMEZONE:-America/Los_Angeles}
     DELLA_APNS_ENABLED: "false"
     DELLA_GOOGLE_ENABLED: "false"
@@ -25,6 +38,8 @@ x-backend: &backend
       condition: service_healthy
   read_only: true
   tmpfs: [/tmp]
+  volumes:
+    - blobs:/var/lib/della/blobs
   security_opt: ["no-new-privileges:true"]
   cap_drop: [ALL]
 
@@ -59,7 +74,16 @@ services:
 
   worker:
     <<: *backend
-    command: ["della", "worker"]
+    command: ["della", "worker", "--queue", "default"]
+    healthcheck: {disable: true}
+    depends_on:
+      db: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
+
+  # Model/PDF/transcription jobs run here so slow paid calls never delay reminder jobs.
+  ai-worker:
+    <<: *backend
+    command: ["della", "worker", "--queue", "ai"]
     healthcheck: {disable: true}
     depends_on:
       db: {condition: service_healthy}
@@ -75,3 +99,4 @@ services:
 
 volumes:
   pgdata:
+  blobs:

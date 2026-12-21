@@ -75,3 +75,11 @@ The local stack was reset first (`docker compose … down -v`; dev data was synt
 ## Blockers
 None for Gate A. To run the app: install an iOS simulator runtime (`xcodebuild -downloadPlatform iOS`)
 or set up signing for the physical iPhone (see SETUP_HUMAN_ONLY.md).
+
+## Gate B1 (Prompt 2) session — 2026-12-21
+See docs/implementation/PROMPT_2_TEST_REPORT.md for the full matrix. Summary: 121 backend tests,
+26 Swift tests, iOS simulator build (no warnings), XCUITest against the local API, and
+`scripts/demo_gate_b1.sh` all passed. New dependency versions: anthropic 2.23.0 (httpx2 2.18.1),
+pypdf 7.4.2, pillow 13.0.0, mutagen 1.48.1. **Not verified:** live Anthropic/OpenAI calls (no keys),
+Docker image rebuild (Docker Desktop VM could not reach registries; processes verified via `uv`),
+new build on the physical iPhone.

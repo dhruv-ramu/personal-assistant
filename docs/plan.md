@@ -13,7 +13,11 @@ Acceptance criteria and status:
 - [x] Swift client end-to-end against the local API (pair, task, chat, confirm, complete, logout)
 - [ ] App run on a simulator/physical iPhone 13 (no simulator runtime installed; owner step)
 
-## Gate B — native capture, real AI, reliable alerts (next)
+## Gate B1 — real AI chat, streaming, media ✅ code complete (Prompt 2)
+See docs/implementation/PROMPT_2_TEST_REPORT.md. Live provider calls NOT VERIFIED (no keys); remaining
+items in docs/implementation/PROMPT_2_DEFERRED.md.
+
+## Gate B2 / Prompt 3 — reliable alerts (next)
 Ordered by weakest verified critical capability:
 1. **APNs**: device token registration endpoints, ES256 provider JWT, HTTP/2 sender, 410 handling,
    `accepted_by_provider` ≠ delivered; physical iPhone verification (needs Apple Developer Program).

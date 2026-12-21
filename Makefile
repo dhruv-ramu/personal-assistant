@@ -16,7 +16,7 @@ else
 SWIFT_TEST_FLAGS := -Xswiftc -F -Xswiftc $(CLT_FW) -Xlinker -F -Xlinker $(CLT_FW) -Xlinker -rpath -Xlinker $(CLT_FW) -Xlinker -rpath -Xlinker $(CLT_LIB)
 endif
 
-.PHONY: help setup up down logs migrate bootstrap pairing-code seed test test-backend test-swift lint typecheck demo ios-project ios-build ios-uitest backup-test clean
+.PHONY: help setup up down logs migrate bootstrap pairing-code seed test test-backend test-swift lint typecheck demo ios-project ios-build ios-uitest backup-test demo-b1 clean
 
 help:
 	@grep -E '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -33,7 +33,7 @@ down: ## stop the stack (data volume kept)
 	$(DC) down
 
 logs: ## follow api/worker/scheduler logs
-	$(DC) logs -f api worker scheduler
+	$(DC) logs -f api worker ai-worker scheduler
 
 migrate: ## apply migrations inside the stack
 	$(DC) run --rm migrate
@@ -65,6 +65,9 @@ typecheck: ## mypy --strict
 
 demo: ## Gate A acceptance demo against the running stack
 	./scripts/demo_gate_a.sh
+
+demo-b1: ## Gate B1 demo: streamed chat, PDF pages, uploads, transcription
+	./scripts/demo_gate_b1.sh
 
 ios-project: ## regenerate apple/Della.xcodeproj (requires xcodegen)
 	cd apple && xcodegen generate --spec project.yml

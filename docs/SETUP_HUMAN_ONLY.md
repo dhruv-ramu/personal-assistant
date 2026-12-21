@@ -19,7 +19,12 @@ Della's code never asks for these secrets in chat, and nothing here is marked do
       **temporary tunnel you control** (e.g. Tailscale between your own Mac and iPhone, with HTTPS via
       `tailscale serve`), not a public server on UCSD ResNet. Do not expose Postgres.
 
-## Gate B
+## Gate B1 (Prompt 2) — to turn on real AI
+- [ ] Anthropic key + Console spend limit + lane model IDs in the server `.env` (docs/ai_provider_setup.md)
+- [ ] Optional: OpenAI key + transcription model + verified per-minute price
+- [ ] Restart Docker Desktop if `make up` hangs pulling images
+
+## Gate B2 (Prompt 3)
 - [ ] Apple Developer Program ($99/yr): App ID, Push Notifications capability, APNs `.p8` key + Key ID + Team ID.
       Store the `.p8` in a server secrets file (mode 600), never in Git or chat.
 - [ ] Model provider account with a **hard monthly spending limit**; put the API key in the server secrets file.
