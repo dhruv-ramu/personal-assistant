@@ -1,0 +1,34 @@
+# secrets and local config — never commit
+.env
+.env.*
+!.env.example
+*.p8
+*.pem
+*.key
+*.mobileprovision
+secrets/
+
+# python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# swift / xcode (project is generated from apple/project.yml)
+apple/Della.xcodeproj/
+apple/DellaKit/.build/
+apple/DellaKit/.swiftpm/
+xcuserdata/
+DerivedData/
+*.xcuserstate
+
+# local data and backups
+backups/
+*.dump
+.DS_Store
+.wrangler/
+
+# personal Xcode signing (team id, bundle id)
+apple/Local.xcconfig

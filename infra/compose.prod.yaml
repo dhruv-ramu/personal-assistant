@@ -1,0 +1,27 @@
+# Production overlay (Gate F deploy). Postgres stays private; only Caddy publishes 80/443.
+# Secrets come from a host file outside Git with mode 600: `--env-file /etc/della/della.env`.
+services:
+  api:
+    environment:
+      DELLA_ENV: production
+      DELLA_BOOTSTRAP_ALLOWED: "false"
+  worker:
+    environment:
+      DELLA_ENV: production
+      DELLA_BOOTSTRAP_ALLOWED: "false"
+  scheduler:
+    environment:
+      DELLA_ENV: production
+      DELLA_BOOTSTRAP_ALLOWED: "false"
+  caddy:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      DELLA_DOMAIN: ${DELLA_DOMAIN:?set DELLA_DOMAIN}
+    volumes:
+      - ./Caddyfile.prod:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    depends_on: [api]
+volumes:
+  caddy_data:

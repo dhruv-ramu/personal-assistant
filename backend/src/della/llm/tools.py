@@ -1,0 +1,145 @@
+"""Trusted tool registry. The only path from a model proposal to a database write.
+
+A proposal stored on an assistant message is re-validated against its contract and executed
+only after the owner confirms it through an authenticated API call."""
+
+from __future__ import annotations
+
+import uuid
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+
+from pydantic import ValidationError
+from sqlalchemy.orm import Session
+
+from della.audit import log as audit
+from della.core.errors import Conflict, NotFound, ValidationFailed
+from della.domain import tasks as task_svc
+from della.domain.dates import NO_DUE, Due, make_date_due, make_datetime_due
+from della.domain.domains import DomainScope
+from della.llm.contracts import MODEL_OUTPUT, DueSpec, MemoryProposal, TaskProposal
+from della.models import Memory, Message
+
+
+@dataclass(frozen=True)
+class ToolResult:
+    status: str
+    tool: str
+    side_effect_ids: list[str]
+    data: dict[str, Any]
+
+
+def due_from_spec(spec: DueSpec) -> Due:
+    if spec.kind == "datetime":
+        assert spec.at is not None and spec.timezone is not None
+        return make_datetime_due(spec.at, spec.timezone)
+    if spec.kind == "date":
+        assert spec.on is not None
+        return make_date_due(spec.on, spec.timezone)
+    return NO_DUE
+
+
+def confirm_proposal(
+    session: Session,
+    *,
+    actor: task_svc.Actor,
+    scope: DomainScope,
+    now: datetime,
+    message_id: uuid.UUID,
+    date_only_time: str,
+) -> ToolResult:
+    msg = session.get(Message, message_id, with_for_update=True)
+    if (
+        msg is None
+        or msg.owner_id != actor.owner_id
+        or msg.domain_id not in scope.ids
+        or msg.role != "assistant"
+        or msg.proposal_json is None
+    ):
+        raise NotFound("Proposal not found.")
+    if msg.proposal_state != "proposed":
+        raise Conflict(f"Proposal is already {msg.proposal_state}.", code="proposal_closed")
+    try:
+        proposal = MODEL_OUTPUT.validate_python(msg.proposal_json)
+    except ValidationError as exc:
+        raise ValidationFailed(
+            "Stored proposal failed validation.", code="proposal_invalid"
+        ) from exc
+    domain = scope.slug_for(msg.domain_id)
+    assert domain is not None
+    if isinstance(proposal, TaskProposal):
+        task = task_svc.create_task(
+            session,
+            actor=actor,
+            scope=scope,
+            now=now,
+            title=proposal.title,
+            detail=None,
+            priority=proposal.priority,
+            due=due_from_spec(proposal.due),
+            domain=domain,
+            source_kind="chat_proposal",
+            source_ref=str(msg.id),
+            date_only_time=date_only_time,
+        )
+        result = ToolResult(
+            "ok",
+            "create_internal_task",
+            [str(task.id)],
+            {"task": task_svc.serialize(task, scope, now, actor.home_timezone)},
+        )
+    elif isinstance(proposal, MemoryProposal):
+        mem = Memory(
+            owner_id=actor.owner_id,
+            domain_id=msg.domain_id,
+            kind=proposal.kind,
+            subject_text=proposal.subject,
+            predicate=proposal.predicate,
+            object_text=proposal.object,
+            source_message_id=msg.reply_to_id,
+            recorded_at=now,
+            valid_from=now,
+            last_confirmed_at=now,
+            source_confidence="user_confirmed",
+        )
+        session.add(mem)
+        session.flush()
+        result = ToolResult("ok", "save_memory", [str(mem.id)], {"memory_id": str(mem.id)})
+    else:
+        raise ValidationFailed("This message has nothing to confirm.", code="not_a_proposal")
+    msg.proposal_state = "confirmed"
+    audit.record(
+        session,
+        now=now,
+        action=f"tool.{result.tool}",
+        result_code="ok",
+        owner_id=actor.owner_id,
+        actor_kind=actor.kind,
+        actor_id=actor.id,
+        object_kind="message",
+        object_id=msg.id,
+        metadata={"side_effect_ids": result.side_effect_ids},
+    )
+    return result
+
+
+def dismiss_proposal(
+    session: Session,
+    *,
+    actor: task_svc.Actor,
+    scope: DomainScope,
+    now: datetime,
+    message_id: uuid.UUID,
+) -> None:
+    msg = session.get(Message, message_id, with_for_update=True)
+    if (
+        msg is None
+        or msg.owner_id != actor.owner_id
+        or msg.domain_id not in scope.ids
+        or msg.proposal_json is None
+    ):
+        raise NotFound("Proposal not found.")
+    if msg.proposal_state != "proposed":
+        raise Conflict(f"Proposal is already {msg.proposal_state}.", code="proposal_closed")
+    msg.proposal_state = "dismissed"

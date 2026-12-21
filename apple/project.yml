@@ -1,0 +1,72 @@
+# XcodeGen spec. Regenerate the project with:  cd apple && xcodegen generate
+name: Della
+options:
+  bundleIdPrefix: com.example.della   # placeholder: replace with your own reverse-DNS prefix
+  deploymentTarget:
+    iOS: "18.0"
+  createIntermediateGroups: true
+packages:
+  DellaKit:
+    path: DellaKit
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+targets:
+  Della:
+    type: application
+    platform: iOS
+    sources:
+      - path: iOS/App
+    dependencies:
+      - package: DellaKit
+        product: DellaCore
+      - package: DellaKit
+        product: DellaUI
+    info:
+      path: iOS/App/Info.plist
+      properties:
+        CFBundleDisplayName: Della
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        ITSAppUsesNonExemptEncryption: false
+        # Allows http://localhost for the simulator talking to the local dev server only.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        DellaDefaultServerURL: $(DELLA_DEFAULT_SERVER_URL)
+    configFiles:
+      Debug: Signing.xcconfig
+      Release: Signing.xcconfig
+    settings:
+      base:
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: NO
+        DELLA_DEFAULT_SERVER_URL: http://localhost:8000
+      configs:
+        Release:
+          DELLA_DEFAULT_SERVER_URL: https://della.example.com
+  DellaUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: iOS/UITests
+    dependencies:
+      - target: Della
+    configFiles:
+      Debug: Signing.xcconfig
+      Release: Signing.xcconfig
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(PRODUCT_BUNDLE_IDENTIFIER).uitests
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  Della:
+    build:
+      targets:
+        Della: all
+        DellaUITests: [test]
+    test:
+      # Pass the code with TEST_RUNNER_DELLA_UITEST_CODE=<code> xcodebuild test ...
+      targets: [DellaUITests]

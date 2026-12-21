@@ -1,0 +1,5 @@
+# Optional local HTTPS on loopback for testing the iOS client against TLS (`caddy run`).
+localhost:8443 {
+	tls internal
+	reverse_proxy 127.0.0.1:8000
+}

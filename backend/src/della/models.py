@@ -1,0 +1,520 @@
+"""SQLAlchemy models. Canonical state lives here; see docs/architecture.md.
+
+Conventions: uuid4 primary keys, timestamptz in UTC, IANA zone names stored separately,
+date-only deadlines stored as `date` (never midnight UTC). Every owner-scoped table carries
+owner_id; content tables carry a security domain.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import date, datetime
+from typing import Any, ClassVar
+
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    Date,
+    DateTime,
+    ForeignKey,
+    Identity,
+    Index,
+    Integer,
+    SmallInteger,
+    String,
+    Text,
+    UniqueConstraint,
+    text,
+)
+from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+class Base(DeclarativeBase):
+    type_annotation_map: ClassVar[dict[Any, Any]] = {
+        dict[str, Any]: JSONB,
+        uuid.UUID: UUID(as_uuid=True),
+    }
+
+
+def _id() -> Mapped[uuid.UUID]:
+    return mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+
+
+def _ts(nullable: bool = False, server_now: bool = False) -> Mapped[Any]:
+    return mapped_column(
+        DateTime(timezone=True),
+        nullable=nullable,
+        server_default=text("now()") if server_now else None,
+    )
+
+
+# --------------------------------------------------------------------------- identity
+
+
+class User(Base):
+    __tablename__ = "users"
+    id: Mapped[uuid.UUID] = _id()
+    display_name: Mapped[str] = mapped_column(String(200))
+    locale: Mapped[str] = mapped_column(String(35), default="en-US")
+    home_timezone: Mapped[str] = mapped_column(String(64))
+    current_timezone: Mapped[str] = mapped_column(String(64))
+    preferences_json: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    created_at: Mapped[datetime] = _ts()
+    # Enforces the single-owner invariant at the database layer.
+    singleton: Mapped[bool] = mapped_column(Boolean, default=True, unique=True)
+    __table_args__ = (CheckConstraint("singleton", name="users_single_owner"),)
+
+
+class SecurityDomain(Base):
+    __tablename__ = "security_domains"
+    id: Mapped[uuid.UUID] = _id()
+    owner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    slug: Mapped[str] = mapped_column(String(40))
+    label: Mapped[str] = mapped_column(String(80))
+    default_classification: Mapped[str] = mapped_column(String(20), default="private")
+    __table_args__ = (
+        UniqueConstraint("owner_id", "slug"),
+        CheckConstraint(
+            "default_classification IN ('private','restricted','shareable')",
+            name="security_domains_classification",
+        ),
+    )
+
+
+class PairingCode(Base):
+    __tablename__ = "pairing_codes"
+    id: Mapped[uuid.UUID] = _id()
+    owner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    code_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    created_at: Mapped[datetime] = _ts()
+    expires_at: Mapped[datetime] = _ts()
+    consumed_at: Mapped[datetime | None] = _ts(nullable=True)
+    failed_attempts: Mapped[int] = mapped_column(Integer, default=0)
+    invalidated_at: Mapped[datetime | None] = _ts(nullable=True)
+
+
+class PairingChallenge(Base):
+    __tablename__ = "pairing_challenges"
+    id: Mapped[uuid.UUID] = _id()
+    platform: Mapped[str] = mapped_column(String(20))
+    device_name: Mapped[str] = mapped_column(String(100))
+    client_key: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = _ts()
+    expires_at: Mapped[datetime] = _ts()
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    completed_at: Mapped[datetime | None] = _ts(nullable=True)
+
+
+class Device(Base):
+    __tablename__ = "devices"
+    id: Mapped[uuid.UUID] = _id()
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    platform: Mapped[str] = mapped_column(String(20))
+    friendly_name: Mapped[str] = mapped_column(String(100))
+    public_key_fingerprint: Mapped[str | None] = mapped_column(String(128))
+    created_at: Mapped[datetime] = _ts()
+    last_seen_at: Mapped[datetime | None] = _ts(nullable=True)
+    revoked_at: Mapped[datetime | None] = _ts(nullable=True)
+    push_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    __table_args__ = (
+        CheckConstraint("platform IN ('ios','macos','cli','test')", name="devices_platform"),
+    )
+
+
+class AuthSession(Base):
+    """One row per issued refresh token. Rotation creates a new row in the same family;
+    presenting a rotated token is reuse and revokes the whole family."""
+
+    __tablename__ = "sessions"
+    id: Mapped[uuid.UUID] = _id()
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    device_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("devices.id"))
+    family_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), index=True)
+    refresh_token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    access_token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    access_expires_at: Mapped[datetime] = _ts()
+    expires_at: Mapped[datetime] = _ts()
+    created_at: Mapped[datetime] = _ts()
+    rotated_at: Mapped[datetime | None] = _ts(nullable=True)
+    replaced_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    revoked_at: Mapped[datetime | None] = _ts(nullable=True)
+    revoke_reason: Mapped[str | None] = mapped_column(String(40))
+
+
+class AccessGrant(Base):
+    """Which security domains a device may read/write. No model or tool can create grants."""
+
+    __tablename__ = "access_grants"
+    id: Mapped[uuid.UUID] = _id()
+    device_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("devices.id"))
+    domain_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("security_domains.id"))
+    granted_at: Mapped[datetime] = _ts()
+    revoked_at: Mapped[datetime | None] = _ts(nullable=True)
+    __table_args__ = (UniqueConstraint("device_id", "domain_id"),)
+
+
+class RateLimitEvent(Base):
+    __tablename__ = "rate_limit_events"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    bucket: Mapped[str] = mapped_column(String(120))
+    occurred_at: Mapped[datetime] = _ts()
+    __table_args__ = (Index("rate_limit_bucket_time_idx", "bucket", "occurred_at"),)
+
+
+class IdempotencyRecord(Base):
+    __tablename__ = "idempotency_records"
+    id: Mapped[uuid.UUID] = _id()
+    owner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    scope: Mapped[str] = mapped_column(String(200))
+    key: Mapped[str] = mapped_column(String(200))
+    request_hash: Mapped[str] = mapped_column(String(64))
+    response_status: Mapped[int] = mapped_column(SmallInteger)
+    response_json: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = _ts()
+    __table_args__ = (UniqueConstraint("owner_id", "scope", "key"),)
+
+
+# --------------------------------------------------------------------------- sources
+
+
+class ExternalAccount(Base):
+    __tablename__ = "external_accounts"
+    id: Mapped[uuid.UUID] = _id()
+    owner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    provider: Mapped[str] = mapped_column(String(40))
+    external_user_id: Mapped[str | None] = mapped_column(String(200))
+    scopes_json: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    consent_state: Mapped[str] = mapped_column(String(30), default="none")
+    status: Mapped[str] = mapped_column(String(30), default="not_configured")
+    last_auth_at: Mapped[datetime | None] = _ts(nullable=True)
+    last_successful_sync_at: Mapped[datetime | None] = _ts(nullable=True)
+    error_code: Mapped[str | None] = mapped_column(String(80))
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('connected','degraded','auth_required','policy_blocked',"
+            "'disabled','not_configured')",
+            name="external_accounts_status",
+        ),
+    )
+
+
+class IngestionEvent(Base):
+    __tablename__ = "ingestion_events"
+    id: Mapped[uuid.UUID] = _id()
+    owner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    domain_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("security_domains.id"))
+    channel: Mapped[str] = mapped_column(String(40))
+    external_key: Mapped[str | None] = mapped_column(String(200))
+    content_hash: Mapped[str] = mapped_column(String(64))
+    raw_artifact_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("artifacts.id"))
+    occurred_at: Mapped[datetime] = _ts()
+    received_at: Mapped[datetime] = _ts()
+    processing_state: Mapped[str] = mapped_column(String(30), default="persisted")
+    failure_reason: Mapped[str | None] = mapped_column(String(200))
+    retry_count: Mapped[int] = mapped_column(Integer, default=0)
+    trace_id: Mapped[str] = mapped_column(String(64))
+    __table_args__ = (
+        UniqueConstraint("owner_id", "channel", "external_key"),
+        CheckConstraint(
+            "processing_state IN ('received','persisted','queued','extracting','normalized',"
+            "'applied','complete','needs_review','retryable_failure','permanent_failure',"
+            "'quarantined')",
+            name="ingestion_events_state",
+        ),
+    )
+
+
+class Artifact(Base):
+    """Original captured content (Gate B+). Binary data lives in object storage, not here."""
+
+    __tablename__ = "artifacts"
+    id: Mapped[uuid.UUID] = _id()
+    owner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    domain_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("security_domains.id"))
+    provider_account_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("external_accounts.id")
+    )
+    uri: Mapped[str | None] = mapped_column(Text)
+    sha256: Mapped[str] = mapped_column(String(64))
+    mime_type: Mapped[str] = mapped_column(String(120))
+    filename: Mapped[str | None] = mapped_column(String(255))
+    size_bytes: Mapped[int] = mapped_column(BigInteger)
+    captured_at: Mapped[datetime] = _ts()
+    source_url: Mapped[str | None] = mapped_column(Text)
+    classification: Mapped[str] = mapped_column(String(20), default="private")
+    scanning_state: Mapped[str] = mapped_column(String(20), default="pending")
+    index_state: Mapped[str] = mapped_column(String(20), default="pending")
+
+
+# --------------------------------------------------------------------------- memory (stubs)
+
+
+class Entity(Base):
+    __tablename__ = "entities"
+    id: Mapped[uuid.UUID] = _id()
+    owner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    domain_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("security_domains.id"))
+    entity_type: Mapped[str] = mapped_column(String(40))
+    canonical_label: Mapped[str] = mapped_column(String(300))
+    normalized_label: Mapped[str] = mapped_column(String(300))
+    properties_json: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    confidence_state: Mapped[str] = mapped_column(String(20), default="user_confirmed")
+    created_at: Mapped[datetime] = _ts()
+
+
+class Memory(Base):
+    __tablename__ = "memories"
+    id: Mapped[uuid.UUID] = _id()
+    owner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    domain_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("security_domains.id"))
+    kind: Mapped[str] = mapped_column(String(20))
+    subject_entity_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("entities.id"))
+    subject_text: Mapped[str] = mapped_column(Text)
+    predicate: Mapped[str] = mapped_column(String(80))
+    object_text: Mapped[str] = mapped_column(Text)
+    source_message_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("messages.id"))
+    evidence_artifact_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("artifacts.id"))
+    recorded_at: Mapped[datetime] = _ts()
+    valid_from: Mapped[datetime | None] = _ts(nullable=True)
+    valid_to: Mapped[datetime | None] = _ts(nullable=True)
+    last_confirmed_at: Mapped[datetime | None] = _ts(nullable=True)
+    source_confidence: Mapped[str] = mapped_column(String(20))
+    superseded_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("memories.id"))
+    classification: Mapped[str] = mapped_column(String(20), default="private")
+    __table_args__ = (
+        CheckConstraint(
+            "kind IN ('semantic','episodic','procedural','prospective','spatial','decision')",
+            name="memories_kind",
+        ),
+        CheckConstraint(
+            "source_confidence IN ('user_confirmed','source_extracted','inferred',"
+            "'conflicted','outdated')",
+            name="memories_confidence",
+        ),
+        Index("memories_domain_valid_to_idx", "domain_id", "valid_to"),
+    )
+
+
+# --------------------------------------------------------------------------- chat
+
+
+class Message(Base):
+    """Append-only conversation log."""
+
+    __tablename__ = "messages"
+    id: Mapped[uuid.UUID] = _id()
+    owner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    domain_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("security_domains.id"))
+    role: Mapped[str] = mapped_column(String(20))
+    body: Mapped[str] = mapped_column(Text)
+    device_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("devices.id"))
+    client_message_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    ingestion_event_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("ingestion_events.id"))
+    reply_to_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("messages.id"))
+    model_provider: Mapped[str | None] = mapped_column(String(40))
+    is_mock: Mapped[bool] = mapped_column(Boolean, default=False)
+    proposal_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    proposal_state: Mapped[str | None] = mapped_column(String(20))
+    seq: Mapped[int] = mapped_column(BigInteger, Identity(always=True), unique=True)
+    created_at: Mapped[datetime] = _ts()
+    __table_args__ = (
+        CheckConstraint("role IN ('user','assistant','system')", name="messages_role"),
+        CheckConstraint("char_length(body) BETWEEN 1 AND 20000", name="messages_body_len"),
+        CheckConstraint(
+            "proposal_state IS NULL OR proposal_state IN ('proposed','confirmed','dismissed')",
+            name="messages_proposal_state",
+        ),
+        UniqueConstraint("owner_id", "client_message_id"),
+        Index("messages_owner_seq_idx", "owner_id", "seq"),
+        Index(
+            "messages_one_reply_idx",
+            "reply_to_id",
+            unique=True,
+            postgresql_where=text("role = 'assistant'"),
+        ),
+    )
+
+
+# --------------------------------------------------------------------------- tasks
+
+
+class Task(Base):
+    __tablename__ = "tasks"
+    id: Mapped[uuid.UUID] = _id()
+    owner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    domain_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("security_domains.id"))
+    title: Mapped[str] = mapped_column(Text)
+    detail: Mapped[str | None] = mapped_column(Text)
+    state: Mapped[str] = mapped_column(String(30), default="planned")
+    priority: Mapped[int] = mapped_column(SmallInteger, default=2)
+    due_kind: Mapped[str] = mapped_column(String(10), default="none")
+    due_at: Mapped[datetime | None] = _ts(nullable=True)
+    due_date: Mapped[date | None] = mapped_column(Date)
+    due_timezone: Mapped[str | None] = mapped_column(String(64))
+    source_kind: Mapped[str] = mapped_column(String(30))
+    source_ref: Mapped[str | None] = mapped_column(String(200))
+    source_event_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("ingestion_events.id"))
+    completed_at: Mapped[datetime | None] = _ts(nullable=True)
+    version: Mapped[int] = mapped_column(BigInteger, default=1)
+    created_at: Mapped[datetime] = _ts()
+    updated_at: Mapped[datetime] = _ts()
+    deleted_at: Mapped[datetime | None] = _ts(nullable=True)
+    __table_args__ = (
+        CheckConstraint("char_length(title) BETWEEN 1 AND 1000", name="tasks_title_len"),
+        CheckConstraint("priority BETWEEN 0 AND 4", name="tasks_priority_range"),
+        CheckConstraint(
+            "state IN ('captured','clarification_needed','planned','active','waiting',"
+            "'blocked','completed','cancelled')",
+            name="tasks_state",
+        ),
+        CheckConstraint(
+            "(due_kind = 'none' AND due_at IS NULL AND due_date IS NULL) OR "
+            "(due_kind = 'datetime' AND due_at IS NOT NULL AND due_date IS NULL "
+            " AND due_timezone IS NOT NULL) OR "
+            "(due_kind = 'date' AND due_date IS NOT NULL AND due_at IS NULL)",
+            name="tasks_due_shape",
+        ),
+        CheckConstraint(
+            "(state = 'completed') = (completed_at IS NOT NULL)", name="tasks_completed_at"
+        ),
+        Index("tasks_owner_state_due_idx", "owner_id", "state", "due_at"),
+    )
+
+
+class TaskEvent(Base):
+    """Append-only task history."""
+
+    __tablename__ = "task_events"
+    id: Mapped[uuid.UUID] = _id()
+    task_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tasks.id"), index=True)
+    event_type: Mapped[str] = mapped_column(String(30))
+    previous_state: Mapped[str | None] = mapped_column(String(30))
+    new_state: Mapped[str | None] = mapped_column(String(30))
+    task_version: Mapped[int] = mapped_column(BigInteger)
+    change_json: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    actor_kind: Mapped[str] = mapped_column(String(20))
+    actor_id: Mapped[str | None] = mapped_column(String(64))
+    occurred_at: Mapped[datetime] = _ts()
+
+
+class ReminderInstance(Base):
+    __tablename__ = "reminder_instances"
+    id: Mapped[uuid.UUID] = _id()
+    owner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    task_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tasks.id"), index=True)
+    task_version: Mapped[int] = mapped_column(BigInteger)
+    kind: Mapped[str] = mapped_column(String(30))
+    fire_at: Mapped[datetime] = _ts()
+    state: Mapped[str] = mapped_column(String(20), default="scheduled")
+    escalation_stage: Mapped[int] = mapped_column(SmallInteger, default=0)
+    dedupe_key: Mapped[str] = mapped_column(String(200), unique=True)
+    job_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("jobs.id"))
+    acknowledged_at: Mapped[datetime | None] = _ts(nullable=True)
+    cancelled_at: Mapped[datetime | None] = _ts(nullable=True)
+    created_at: Mapped[datetime] = _ts()
+    __table_args__ = (
+        CheckConstraint(
+            "state IN ('scheduled','fired','cancelled','obsolete','acknowledged')",
+            name="reminder_instances_state",
+        ),
+        UniqueConstraint("task_id", "task_version", "fire_at", "escalation_stage"),
+    )
+
+
+class NotificationAttempt(Base):
+    """Provider-level outcome. Acceptance by a provider is never proof a human saw it."""
+
+    __tablename__ = "notification_attempts"
+    id: Mapped[uuid.UUID] = _id()
+    reminder_instance_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("reminder_instances.id"))
+    channel: Mapped[str] = mapped_column(String(30))
+    attempted_at: Mapped[datetime] = _ts()
+    provider_response_status: Mapped[int | None] = mapped_column(Integer)
+    provider_error: Mapped[str | None] = mapped_column(String(200))
+    state: Mapped[str] = mapped_column(String(30))
+    __table_args__ = (
+        CheckConstraint(
+            "channel IN ('mock_sink','apns','local')", name="notification_attempts_channel"
+        ),
+        CheckConstraint(
+            "state IN ('accepted_by_mock_sink','accepted_by_provider','failed')",
+            name="notification_attempts_state",
+        ),
+    )
+
+
+# --------------------------------------------------------------------------- operations
+
+
+class Job(Base):
+    __tablename__ = "jobs"
+    id: Mapped[uuid.UUID] = _id()
+    kind: Mapped[str] = mapped_column(String(60))
+    payload_json: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    run_at: Mapped[datetime] = _ts()
+    state: Mapped[str] = mapped_column(String(20), default="pending")
+    priority: Mapped[int] = mapped_column(SmallInteger, default=0)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    max_attempts: Mapped[int] = mapped_column(Integer, default=5)
+    locked_by: Mapped[str | None] = mapped_column(String(100))
+    lease_expires_at: Mapped[datetime | None] = _ts(nullable=True)
+    idempotency_key: Mapped[str] = mapped_column(String(200), unique=True)
+    trace_id: Mapped[str | None] = mapped_column(String(64))
+    last_error: Mapped[str | None] = mapped_column(String(500))
+    created_at: Mapped[datetime] = _ts()
+    completed_at: Mapped[datetime | None] = _ts(nullable=True)
+    __table_args__ = (
+        CheckConstraint(
+            "state IN ('pending','leased','retry','succeeded','dead','cancelled')",
+            name="jobs_state",
+        ),
+        CheckConstraint("attempts >= 0", name="jobs_attempts_nonneg"),
+        CheckConstraint("max_attempts BETWEEN 1 AND 50", name="jobs_max_attempts_range"),
+        Index(
+            "jobs_ready_idx",
+            "run_at",
+            postgresql_where=text("state IN ('pending','retry')"),
+        ),
+        Index("jobs_leased_idx", "lease_expires_at", postgresql_where=text("state = 'leased'")),
+    )
+
+
+class DeadLetter(Base):
+    __tablename__ = "dead_letters"
+    id: Mapped[uuid.UUID] = _id()
+    original_job_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("jobs.id"))
+    kind: Mapped[str] = mapped_column(String(60))
+    error_class: Mapped[str] = mapped_column(String(100))
+    payload_redacted: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    failed_at: Mapped[datetime] = _ts()
+    action_needed: Mapped[str] = mapped_column(String(200))
+
+
+class Heartbeat(Base):
+    __tablename__ = "heartbeats"
+    component: Mapped[str] = mapped_column(String(40), primary_key=True)
+    instance_id: Mapped[str] = mapped_column(String(100))
+    last_tick_at: Mapped[datetime] = _ts()
+    details_json: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+
+
+class AuditLog(Base):
+    """Append-only. metadata is redacted before insert."""
+
+    __tablename__ = "audit_logs"
+    id: Mapped[uuid.UUID] = _id()
+    owner_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    actor_kind: Mapped[str] = mapped_column(String(20))
+    actor_id: Mapped[str | None] = mapped_column(String(64))
+    action: Mapped[str] = mapped_column(String(60))
+    object_kind: Mapped[str | None] = mapped_column(String(40))
+    object_id: Mapped[str | None] = mapped_column(String(64))
+    source: Mapped[str] = mapped_column(String(30))
+    trace_id: Mapped[str] = mapped_column(String(64))
+    permitted: Mapped[bool] = mapped_column(Boolean)
+    result_code: Mapped[str] = mapped_column(String(40))
+    occurred_at: Mapped[datetime] = _ts()
+    metadata_redacted: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    __table_args__ = (Index("audit_logs_owner_time_idx", "owner_id", "occurred_at"),)

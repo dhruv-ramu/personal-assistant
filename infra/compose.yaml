@@ -1,0 +1,77 @@
+# Base stack. Postgres has NO published port here; see compose.dev.yaml / compose.prod.yaml.
+name: della
+
+x-backend: &backend
+  build:
+    context: ../backend
+  image: della-backend:dev
+  restart: unless-stopped
+  environment: &backend-env
+    DELLA_ENV: ${DELLA_ENV:-development}
+    DELLA_DATABASE_URL: postgresql+psycopg://della:${POSTGRES_PASSWORD:-change-me}@db:5432/della
+    DELLA_PUBLIC_BASE_URL: ${DELLA_PUBLIC_BASE_URL:-http://localhost:8000}
+    DELLA_LOG_LEVEL: ${DELLA_LOG_LEVEL:-INFO}
+    DELLA_BOOTSTRAP_ALLOWED: ${DELLA_BOOTSTRAP_ALLOWED:-true}
+    DELLA_SECRET_KEY: ${DELLA_SECRET_KEY:-dev-only-insecure-secret-change-me-0000000000}
+    DELLA_MONITOR_TOKEN: ${DELLA_MONITOR_TOKEN:-}
+    DELLA_AI_PROVIDER: ${DELLA_AI_PROVIDER:-mock}
+    DELLA_DEFAULT_TIMEZONE: ${DELLA_DEFAULT_TIMEZONE:-America/Los_Angeles}
+    DELLA_APNS_ENABLED: "false"
+    DELLA_GOOGLE_ENABLED: "false"
+    DELLA_CANVAS_ENABLED: "false"
+    DELLA_SLACK_ENABLED: "false"
+  depends_on:
+    db:
+      condition: service_healthy
+  read_only: true
+  tmpfs: [/tmp]
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+
+services:
+  db:
+    image: pgvector/pgvector:pg17@sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: della
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
+      POSTGRES_DB: della
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U della -d della"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  migrate:
+    <<: *backend
+    restart: "no"
+    command: ["della", "migrate"]
+
+  api:
+    <<: *backend
+    command: ["della", "api", "--host", "0.0.0.0", "--port", "8000",
+              "--forwarded-allow-ips", "*"]
+    depends_on:
+      db: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
+
+  worker:
+    <<: *backend
+    command: ["della", "worker"]
+    healthcheck: {disable: true}
+    depends_on:
+      db: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
+
+  scheduler:
+    <<: *backend
+    command: ["della", "scheduler"]
+    healthcheck: {disable: true}
+    depends_on:
+      db: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
+
+volumes:
+  pgdata:

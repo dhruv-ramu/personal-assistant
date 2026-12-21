@@ -1,0 +1,138 @@
+"""Worker and scheduler process loops (same package, different entry points).
+
+worker:    lease -> execute handler (no open transaction) -> record result; heartbeat each loop.
+scheduler: reclaim expired leases, prune rate-limit rows, heartbeat every tick.
+Both stop cleanly on SIGTERM/SIGINT."""
+
+from __future__ import annotations
+
+import logging
+import os
+import signal
+import socket
+import threading
+from collections.abc import Callable
+from datetime import datetime
+
+from sqlalchemy.orm import Session, sessionmaker
+
+from della.auth import ratelimit
+from della.config import Settings
+from della.core.trace import new_trace_id, set_trace_id
+from della.db import transaction
+from della.jobs import heartbeat, queue
+from della.jobs.handlers import HANDLERS, Handler, JobContext, RetryableError, TerminalError
+
+log = logging.getLogger("della.runner")
+
+
+def instance_id(component: str) -> str:
+    return f"{component}:{socket.gethostname()}:{os.getpid()}"
+
+
+def run_worker_once(
+    factory: sessionmaker[Session],
+    settings: Settings,
+    now: Callable[[], datetime],
+    worker_id: str,
+    *,
+    batch: int = 5,
+    handlers: dict[str, Handler] | None = None,
+) -> int:
+    handlers = handlers or HANDLERS
+    with transaction(factory) as s:
+        leased = queue.lease(
+            s, worker_id=worker_id, now=now(), lease_seconds=settings.job_lease_seconds, limit=batch
+        )
+    ctx = JobContext(factory=factory, settings=settings, now=now)
+    for job in leased:
+        set_trace_id(job.trace_id or new_trace_id())
+        handler = handlers.get(job.kind)
+        try:
+            if handler is None:
+                raise TerminalError(f"no handler for job kind {job.kind!r}")
+            handler(ctx, job.payload)
+        except (RetryableError, TerminalError, Exception) as exc:
+            retryable = not isinstance(exc, TerminalError)
+            with transaction(factory) as s:
+                outcome = queue.fail(
+                    s,
+                    job.id,
+                    worker_id,
+                    now(),
+                    error_class=type(exc).__name__,
+                    message=str(exc),
+                    retryable=retryable,
+                )
+            log.warning(
+                "job failed",
+                extra={
+                    "job_id": str(job.id),
+                    "job_kind": job.kind,
+                    "attempt": job.attempts,
+                    "outcome": outcome,
+                    "error_class": type(exc).__name__,
+                },
+            )
+            continue
+        with transaction(factory) as s:
+            owned = queue.succeed(s, job.id, worker_id, now())
+        if not owned:
+            log.warning(
+                "job finished after lease was lost; result not recorded",
+                extra={"job_id": str(job.id), "job_kind": job.kind},
+            )
+    with transaction(factory) as s:
+        heartbeat.beat(s, "worker", worker_id, now(), {"last_batch": len(leased)})
+    return len(leased)
+
+
+def run_scheduler_once(
+    factory: sessionmaker[Session], now: Callable[[], datetime], scheduler_id: str
+) -> dict[str, int]:
+    with transaction(factory) as s:
+        reclaimed = queue.reclaim_expired(s, now())
+        ratelimit.prune(s, now())
+        heartbeat.beat(s, "scheduler", scheduler_id, now(), reclaimed)
+    if reclaimed["retry"] or reclaimed["dead"]:
+        log.warning("reclaimed expired leases", extra=reclaimed)
+    return reclaimed
+
+
+def _stop_event() -> threading.Event:
+    stop = threading.Event()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(sig, lambda *_: stop.set())
+    return stop
+
+
+def worker_forever(
+    factory: sessionmaker[Session], settings: Settings, now: Callable[[], datetime]
+) -> None:
+    wid = instance_id("worker")
+    stop = _stop_event()
+    log.info("worker started", extra={"instance": wid})
+    while not stop.is_set():
+        try:
+            n = run_worker_once(factory, settings, now, wid)
+        except Exception:
+            log.exception("worker loop error")
+            n = 0
+        if n == 0:
+            stop.wait(settings.worker_poll_seconds)
+    log.info("worker stopped")
+
+
+def scheduler_forever(
+    factory: sessionmaker[Session], settings: Settings, now: Callable[[], datetime]
+) -> None:
+    sid = instance_id("scheduler")
+    stop = _stop_event()
+    log.info("scheduler started", extra={"instance": sid})
+    while not stop.is_set():
+        try:
+            run_scheduler_once(factory, now, sid)
+        except Exception:
+            log.exception("scheduler loop error")
+        stop.wait(settings.scheduler_tick_seconds)
+    log.info("scheduler stopped")
