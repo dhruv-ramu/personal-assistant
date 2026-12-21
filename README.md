@@ -4,11 +4,14 @@ A single-owner personal assistant: a native SwiftUI iPhone app, backed by a smal
 FastAPI + PostgreSQL server with a durable reminder engine. You message Della like a person;
 deterministic, tested code (not the language model) persists, schedules and audits everything.
 
-**Status: Gate B1 code complete.** Conversations with streamed replies, photo/PDF/voice-note
-attachments, transcription, budget accounting, on top of Gate A (pairing, tasks, durable jobs).
+**Status: Gate B2 code complete.** Tasks with date-only/timed deadlines and reminder templates,
+real **local iPhone notifications** (Acknowledge / Snooze 15m / Open Task, offline-safe), a Today
+dashboard, plus Gate B1 chat (streamed replies, photo/PDF/voice notes) and Gate A foundations.
 Replies come from a clearly-labelled **mock model** until you add an AI key on the server
 ([`docs/ai_provider_setup.md`](docs/ai_provider_setup.md)); no live provider has been called yet.
-Push notifications and integrations are not connected. See
+Remote push (APNs) and integrations are not connected. Tested in the simulator; the physical
+iPhone checklist is in [`docs/SETUP_HUMAN_ONLY_PROMPT_3.md`](docs/SETUP_HUMAN_ONLY_PROMPT_3.md).
+What needs keys next: [`PROMPT_4_CLAUDE_CODE.md`](PROMPT_4_CLAUDE_CODE.md). See
 [`docs/plan.md`](docs/plan.md) and [`docs/build_report.md`](docs/build_report.md).
 
 | Document | Purpose |
@@ -33,6 +36,7 @@ make bootstrap          # creates the single owner, prints a one-time code (10 m
 make seed               # optional: synthetic [Sample] tasks
 make demo               # Gate A demo (pair, task, chat, restart, mock reminder)
 ./scripts/demo_gate_b1.sh  # Gate B1 demo (streamed chat, PDF pages, uploads, transcription)
+./scripts/demo_gate_b2.sh  # Gate B2 demo (reminders, device schedule/receipt, ack/snooze, complete)
 ```
 
 ### Run the iPhone app (simulator)

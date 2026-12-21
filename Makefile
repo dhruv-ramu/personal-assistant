@@ -1,6 +1,8 @@
 # Della developer commands. Run `make help`.
 SHELL := /bin/bash
-DC := docker compose -f infra/compose.yaml -f infra/compose.dev.yaml
+# Compose looks for .env next to the first compose file (infra/), not the repo root, so pass the
+# repo-root .env explicitly when it exists (keys live there; it is git-ignored).
+DC := docker compose $(if $(wildcard .env),--env-file .env,) -f infra/compose.yaml -f infra/compose.dev.yaml
 UV := cd backend && uv run
 TEST_DB := postgresql+psycopg://della:change-me@127.0.0.1:5433/della_test
 CLT_FW := /Library/Developer/CommandLineTools/Library/Developer/Frameworks
@@ -16,7 +18,7 @@ else
 SWIFT_TEST_FLAGS := -Xswiftc -F -Xswiftc $(CLT_FW) -Xlinker -F -Xlinker $(CLT_FW) -Xlinker -rpath -Xlinker $(CLT_FW) -Xlinker -rpath -Xlinker $(CLT_LIB)
 endif
 
-.PHONY: help setup up down logs migrate bootstrap pairing-code seed test test-backend test-swift lint typecheck demo ios-project ios-build ios-uitest backup-test demo-b1 clean
+.PHONY: help setup up down logs migrate bootstrap pairing-code seed test test-backend test-swift lint typecheck demo ios-project ios-build ios-uitest backup-test demo-b1 demo-b2 clean
 
 help:
 	@grep -E '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -68,6 +70,9 @@ demo: ## Gate A acceptance demo against the running stack
 
 demo-b1: ## Gate B1 demo: streamed chat, PDF pages, uploads, transcription
 	./scripts/demo_gate_b1.sh
+
+demo-b2: ## Gate B2 demo: task -> reminders -> device schedule/receipt -> ack/snooze -> complete
+	./scripts/demo_gate_b2.sh
 
 ios-project: ## regenerate apple/Della.xcodeproj (requires xcodegen)
 	cd apple && xcodegen generate --spec project.yml

@@ -1,6 +1,7 @@
 # Prompt 2 — what is NOT done yet, and what unblocks it
 
-Kept deliberately short and actionable. When you have the item in the right column, ask Claude Code
+Superseded by `PROMPT_4_CLAUDE_CODE.md` (repo root), which folds these rows together with the
+Prompt 3 items that need keys, the iPhone or Docker. Kept deliberately short and actionable. When you have the item in the right column, ask Claude Code
 to "finish the Prompt 2 deferred list" and it will do the matching row.
 
 | # | Prompt 2 instruction | State now | Needs from you | Then Claude does |

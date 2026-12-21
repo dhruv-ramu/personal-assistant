@@ -23,13 +23,20 @@ Current state and next steps: `docs/plan.md`, `docs/build_report.md`.
 - `make test` — backend pytest (isolated `della_test` DB) + Swift package tests
 - `make lint typecheck` — ruff + mypy --strict
 - `make ios-build` — regenerate Xcode project and compile iOS app (unsigned)
-- `make demo` — Gate A acceptance demo (synthetic data)
+- `make demo` — Gate A acceptance demo (synthetic data); `make demo-b1`, `make demo-b2` for later gates
 
 ## Gate B1 rules
 - Paid model calls happen only in `della.llm.generation` on the ai-worker; never retry an unknown-outcome generation.
 - Model output is untrusted: stream text, validate proposals with `llm.proposals`, never write from the model.
 - Uploaded/attached content is untrusted data: wrap it, never merge it into the system prompt.
 - New tests must not reach the network (an autouse socket guard enforces this).
+
+## Gate B2 rules (reminders)
+- Reminder instances are immutable except `state`; re-plan via `reminders.service.reconcile_task` (supersede, never edit).
+- Lock order: task row -> `schedule_lock` (notification_preferences) -> reminder_instances; every instance change bumps `schedule_revision`.
+- The server never claims a phone was notified: `fired` = time passed; `local_schedule_confirmed` = iOS accepted; nothing is "delivered".
+- Acknowledge, snooze, complete and reschedule are separate services; none changes another's state.
+- iOS removes only `della.`-prefixed notification requests; userInfo carries ids only.
 
 ## Layout
 - `backend/src/della/` — one Python package; `della api|worker [--queue default|ai]|scheduler|migrate|admin|dev`

@@ -69,3 +69,56 @@ New error codes: `provider_not_configured` (503), `model_capability_unsupported`
 /`file_too_large`/`corrupt_media`/`pdf_encrypted`/`checksum_mismatch` (422), `attachment_processing` (422),
 `artifact_in_use` (409), `transcription_not_configured` (503).
 `POST /v1/chat/messages` (Gate A) still works: it becomes a turn in your most recent conversation.
+
+## Gate B2 additions (Prompt 3) — tasks, reminders, notifications, briefing
+
+Prompt 3's suggested route names map onto existing routes where those already existed:
+`POST /v1/task-proposals/{id}/confirm|reject` = existing `POST /v1/chat/proposals/{message_id}/confirm|dismiss`
+(proposals live on assistant messages). Error codes keep the existing lowercase style
+(`version_conflict`, `idempotency_key_reused`, `nonexistent_local_time`, `ambiguous_local_time`,
+`invalid_timezone`, `already_completed`, `invalid_snooze`, `invalid_due_date`,
+`unknown_reminder_policy`, `feature_not_available`, `invalid_schedule_revision`).
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/v1/tasks?view=…\|waiting&state=&priority=&due_from=&due_to=` | `priority` = minimum; date window in the owner's zone; each item has `reminder_summary` |
+| POST/PATCH | `/v1/tasks…` | new optional fields: `priority` as label (`low`,`normal`,`high`,`critical_user_label`) or 0–4; `reminder_policy`; `remind_at` (manual reminder, needs offset); `notifications_muted`; `due_source_text`; `due.kind` accepts `date_only` |
+| GET | `/v1/tasks/{id}/history` | append-only events |
+| GET | `/v1/tasks/{id}/reminders` | all instances incl. superseded (history) |
+| GET | `/v1/reminders?state=&before=&after=&limit=` | domain-scoped |
+| POST | `/v1/reminders/{id}/acknowledge` | `{client_event_id, base_task_version?, client_observed_at?}` → `{outcome: applied\|noop\|stale, reason, …}`; never completes the task |
+| POST | `/v1/reminders/{id}/snooze` | + `duration_minutes` (1–1440) → one new `snooze` instance; `task_due_changed: false` |
+| POST | `/v1/reminders/preview` | `{due, priority, reminder_policy?, remind_at?}` → exact instants + skipped offsets; saves nothing |
+| GET | `/v1/reminder-policies` | templates with offsets |
+| PATCH | `/v1/reminder-policies/{slug}` | If-Match; re-plans tasks using it |
+| GET/PATCH | `/v1/settings/notifications` | defaults, quiet hours, redaction, escalation; If-Match; PATCH re-plans open tasks |
+| GET | `/v1/notifications/schedule?horizon_days=` | device schedule (see below) |
+| POST | `/v1/notifications/client-receipts` | device report; idempotent on `client_event_id` |
+| GET | `/v1/notifications/status` | this device + reminder service + `coverage` |
+| GET | `/v1/briefings/today?date=YYYY-MM-DD` | deterministic dashboard data |
+
+Interaction outcomes are typed results with HTTP 200 (`stale` when the reminder was superseded or
+the task completed meanwhile, `noop` when already acknowledged/snoozed). Reusing a
+`client_event_id` for a different action → 409 `idempotency_key_reused`.
+
+### Schedule item
+```json
+{"reminder_id": "…", "task_id": "…", "task_version": 3, "request_id": "della.rem.<reminder_id>",
+ "fire_at": "2027-01-08T23:00:00Z", "kind": "deadline_offset", "parent_reminder_id": null,
+ "priority": 3, "priority_label": "high", "display_title": "Della reminder",
+ "display_body": "Open Della to see details.", "redact_on_lock_screen": true,
+ "action_category": "DELLA_REMINDER", "thread_id": "della.task.<task_id>"}
+```
+Envelope fields: `schedule_revision`, `generated_at`, `server_now`, `expires_at` (24 h),
+`counts.{pending_in_horizon, pending_beyond_horizon, selected_for_device, omitted_by_cap}`,
+`client_policy.{max_pending, high_priority_reserve, reconcile_on_foreground, stale_after_seconds}`.
+
+### Client receipt
+```json
+{"client_event_id": "…", "schedule_revision": 27, "permission": "authorized",
+ "observed_at": "2027-01-08T12:00:04Z", "timezone": "Asia/Kolkata",
+ "scheduled": ["della.rem.…"], "failed": [{"request_id": "della.rem.…", "error_code": "ios_rejected"}],
+ "pending_count": 8, "next_fire_at": "2027-01-08T15:00:00Z"}
+```
+`device_id` is optional and must equal the authenticated device (else 404). Ids that are not the
+caller's reminders are counted as `rejected` without detail.

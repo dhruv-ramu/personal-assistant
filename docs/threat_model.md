@@ -32,3 +32,16 @@ Scope: local/dev stack, single owner, no external integrations. Production harde
 | Attachment exfiltration | Bearer + domain check on every download; `attachment` disposition; no public URLs | — |
 | Cross-domain context leakage | Context built only from the conversation's own domain + explicitly attached, same-domain artifacts (B1-22) | — |
 | SSE stream after revocation | Session re-validated every 30 s; streams capped at 10 min | Up to 30 s of already-authorised events |
+
+## Gate B2 additions (reminders and notifications)
+- Lock-screen exposure: titles redacted by default (`redact_on_lock_screen`), restricted domains
+  always redacted; `userInfo` holds ids only, never tokens or task text.
+- Forged receipts/actions: a device reports only for itself (`device_id` must match the token);
+  reminder ids outside the caller's owner/domain scope are rejected without detail (404 / counted as
+  `rejected`); every action is audited with device and outcome.
+- Replay/duplicates: unique `client_event_id` per owner; concurrent duplicates race on the unique key
+  and replay the stored result.
+- Notification storms: per-task and per-owner daily caps, snooze range 1–1440 min and ≤12 snoozes
+  per chain, at most one escalation per reminder, bounded 48-item device schedule.
+- False assurance: no server-side "sent/delivered"; production rejects the mock sink and an APNs flag
+  without an adapter; coverage is `none_verified` without a fresh device receipt.

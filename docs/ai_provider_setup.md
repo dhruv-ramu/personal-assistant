@@ -11,7 +11,9 @@ Della runs with a free, clearly labelled **mock model** until you configure a pr
    https://platform.claude.com/docs/en/about-claude/models/overview. Della's registry
    (`backend/src/della/llm/registry.py`, prices cached 2026-11-03) knows the current Claude IDs; any
    other ID must be declared in `DELLA_MODEL_REGISTRY_OVERRIDES` with verified prices.
-4. In the server secrets file (local dev: repo-root `.env`, which Git ignores; production:
+4. In the server secrets file (local dev: repo-root `.env`, which Git ignores — `make up` passes it to
+   Docker Compose with `--env-file .env`; when running `uv run della …` directly, load it first with
+   `set -a; source .env; set +a`; production:
    `/etc/della/della.env`, mode 600):
    ```dotenv
    DELLA_AI_PROVIDER=anthropic

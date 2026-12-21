@@ -83,3 +83,14 @@ See docs/implementation/PROMPT_2_TEST_REPORT.md for the full matrix. Summary: 12
 pypdf 7.4.2, pillow 13.0.0, mutagen 1.48.1. **Not verified:** live Anthropic/OpenAI calls (no keys),
 Docker image rebuild (Docker Desktop VM could not reach registries; processes verified via `uv`),
 new build on the physical iPhone.
+
+## Gate B2 (Prompt 3) session — 2026-12-21
+See docs/implementation/PROMPT_3_TEST_REPORT.md. Summary: migration 0004 (upgrade/downgrade/check
+OK, upgrade over B1 data tested), 180 backend tests, 42 Swift tests, iOS simulator build with no
+warnings, XCUITest (real notification permission, real local test notification accepted by iOS,
+chat proposal → "2 reminders are scheduled on this iPhone" backed by a device receipt) and
+`scripts/demo_gate_b2.sh` all passed. Bugs found and fixed: prepared-statement `ON CONFLICT`
+predicate (receipts 500), stale reminder count in the completion response, an off-main-actor crash
+after pairing, and the repo-root `.env` not reaching Docker Compose (Makefile now passes
+`--env-file .env`). **Not verified:** physical iPhone (alerts while locked/backgrounded, real
+notification taps), APNs (not implemented), Docker image rebuild (Docker Desktop networking), live AI.
