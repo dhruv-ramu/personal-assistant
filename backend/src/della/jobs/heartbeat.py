@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from della.models import Heartbeat
 
-COMPONENTS = ("scheduler", "worker")
+COMPONENTS = ("scheduler", "worker", "ai-worker")
 
 
 def beat(

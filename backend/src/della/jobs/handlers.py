@@ -12,16 +12,12 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from pydantic import ValidationError
-from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from della.config import Settings
 from della.db import transaction
 from della.domain.reminders import OPEN_STATES
-from della.llm.contracts import MODEL_OUTPUT, PROPOSAL_TYPES
-from della.llm.provider import ModelRequest, get_provider
-from della.models import IngestionEvent, Message, NotificationAttempt, ReminderInstance, Task, User
+from della.models import NotificationAttempt, ReminderInstance, Task
 
 log = logging.getLogger("della.jobs")
 
@@ -39,6 +35,19 @@ class JobContext:
     factory: sessionmaker[Session]
     settings: Settings
     now: Callable[[], datetime]
+    job_id: uuid.UUID | None = None
+    worker_id: str | None = None
+
+    def extend_lease(self) -> None:
+        """Long handlers call this periodically so their lease isn't reclaimed mid-work."""
+        if self.job_id is None or self.worker_id is None:
+            return
+        from della.jobs import queue
+
+        with transaction(self.factory) as s:
+            queue.extend_lease(
+                s, self.job_id, self.worker_id, self.now(), self.settings.job_lease_seconds
+            )
 
 
 Handler = Callable[[JobContext, dict[str, Any]], None]
@@ -80,51 +89,25 @@ def reminder_fire(ctx: JobContext, payload: dict[str, Any]) -> None:
         )
 
 
-def chat_respond(ctx: JobContext, payload: dict[str, Any]) -> None:
-    try:
-        mid = uuid.UUID(str(payload["message_id"]))
-    except (KeyError, ValueError) as exc:
-        raise TerminalError("malformed chat payload") from exc
-    with transaction(ctx.factory) as s:
-        msg = s.get(Message, mid)
-        if msg is None:
-            raise TerminalError("message missing")
-        owner = s.get(User, msg.owner_id)
-        assert owner is not None
-        request = ModelRequest(text=msg.body, now=ctx.now(), timezone=owner.current_timezone)
-        domain_id, owner_id, ingestion_id = msg.domain_id, msg.owner_id, msg.ingestion_event_id
-    # The provider call happens outside any DB transaction.
-    provider = get_provider(ctx.settings.ai_provider)
-    raw = provider.respond(request)
-    try:
-        output = MODEL_OUTPUT.validate_python(raw)
-    except ValidationError as exc:
-        raise RetryableError("model returned output that failed schema validation") from exc
-    with transaction(ctx.factory) as s:
-        already = s.scalar(
-            select(Message.id).where(Message.reply_to_id == mid, Message.role == "assistant")
-        )
-        if already is not None:
-            return  # a previous attempt committed the reply before crashing; don't duplicate
-        is_proposal = isinstance(output, PROPOSAL_TYPES)
-        s.add(
-            Message(
-                owner_id=owner_id,
-                domain_id=domain_id,
-                role="assistant",
-                body=output.text,
-                reply_to_id=mid,
-                model_provider=provider.name,
-                is_mock=provider.is_mock,
-                proposal_json=output.model_dump(mode="json") if is_proposal else None,
-                proposal_state="proposed" if is_proposal else None,
-                created_at=ctx.now(),
-            )
-        )
-        if ingestion_id is not None:
-            ev = s.get(IngestionEvent, ingestion_id)
-            if ev is not None:
-                ev.processing_state = "complete"
+def legacy_chat_respond(ctx: JobContext, payload: dict[str, Any]) -> None:
+    """Gate A `chat.respond` jobs still queued at upgrade time: replies now come from ai runs."""
+    log.info("legacy chat.respond job ignored (superseded by ai.generate)")
 
 
-HANDLERS: dict[str, Handler] = {"reminder.fire": reminder_fire, "chat.respond": chat_respond}
+def get_handlers() -> dict[str, Handler]:
+    # Imported lazily: these modules import JobContext from here.
+    from della.llm.generation import generate
+    from della.llm.transcription import run_transcription
+    from della.media.pdf import extract_pdf
+
+    return {
+        "reminder.fire": reminder_fire,
+        "chat.respond": legacy_chat_respond,
+        "ai.generate": generate,
+        "artifact.extract_pdf": extract_pdf,
+        "transcription.run": run_transcription,
+    }
+
+
+# Job kinds that may call slow/paid external services run on the separate ai-worker.
+AI_KINDS = ("ai.generate", "artifact.extract_pdf", "transcription.run")

@@ -88,6 +88,8 @@ UPDATE jobs SET state = 'leased', locked_by = :worker, lease_expires_at = :lease
 WHERE id IN (
     SELECT id FROM jobs
     WHERE state IN ('pending', 'retry') AND run_at <= :now
+      AND (CAST(:include AS text[]) IS NULL OR kind = ANY(CAST(:include AS text[])))
+      AND (CAST(:exclude AS text[]) IS NULL OR NOT (kind = ANY(CAST(:exclude AS text[]))))
     ORDER BY priority DESC, run_at, created_at
     LIMIT :limit
     FOR UPDATE SKIP LOCKED
@@ -97,7 +99,14 @@ RETURNING id, kind, payload_json, attempts, max_attempts, trace_id, lease_expire
 
 
 def lease(
-    session: Session, *, worker_id: str, now: datetime, lease_seconds: int, limit: int = 1
+    session: Session,
+    *,
+    worker_id: str,
+    now: datetime,
+    lease_seconds: int,
+    limit: int = 1,
+    include_kinds: tuple[str, ...] | None = None,
+    exclude_kinds: tuple[str, ...] | None = None,
 ) -> list[LeasedJob]:
     rows = session.execute(
         _LEASE_SQL,
@@ -106,6 +115,8 @@ def lease(
             "now": now,
             "limit": limit,
             "lease_until": now + timedelta(seconds=lease_seconds),
+            "include": list(include_kinds) if include_kinds else None,
+            "exclude": list(exclude_kinds) if exclude_kinds else None,
         },
     ).all()
     return [

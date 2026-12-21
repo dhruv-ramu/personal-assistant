@@ -41,12 +41,12 @@ def cmd_api(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_worker(_: argparse.Namespace) -> int:
+def cmd_worker(args: argparse.Namespace) -> int:
     from della.jobs.runner import worker_forever
 
     s = get_settings()
     configure_logging(s.log_level)
-    worker_forever(_factory(), s, SystemClock().now)
+    worker_forever(_factory(), s, SystemClock().now, queue_name=args.queue)
     return 0
 
 
@@ -267,7 +267,14 @@ def build_parser() -> argparse.ArgumentParser:
     api.add_argument("--port", type=int, default=8000)
     api.add_argument("--forwarded-allow-ips", default="127.0.0.1")
     api.set_defaults(fn=cmd_api)
-    sub.add_parser("worker", help="run the job worker").set_defaults(fn=cmd_worker)
+    wk = sub.add_parser("worker", help="run a job worker")
+    wk.add_argument(
+        "--queue",
+        choices=["default", "ai", "all"],
+        default="default",
+        help="default: reminders etc.; ai: model/media jobs; all: both (dev only)",
+    )
+    wk.set_defaults(fn=cmd_worker)
     sub.add_parser("scheduler", help="run the scheduler").set_defaults(fn=cmd_scheduler)
     sub.add_parser("migrate", help="apply database migrations").set_defaults(fn=cmd_migrate)
 

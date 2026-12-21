@@ -12,6 +12,10 @@ dependencies = [
   "alembic>=1.14",
   "psycopg[binary]>=3.2",
   "httpx>=0.28",
+  "anthropic>=1.0",
+  "pypdf>=5",
+  "pillow>=11",
+  "mutagen>=1.47",
 ]
 
 [project.scripts]

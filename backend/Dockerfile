@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 FROM ghcr.io/astral-sh/uv:0.14.0 AS uv
 
 FROM python:3.13-slim-bookworm AS build
@@ -11,7 +10,8 @@ COPY src ./src
 RUN uv sync --frozen --no-dev
 
 FROM python:3.13-slim-bookworm
-RUN groupadd --system della && useradd --system --gid della --home /app della
+RUN groupadd --system della && useradd --system --gid della --home /app della \
+    && mkdir -p /var/lib/della/blobs && chown -R della:della /var/lib/della && chmod 700 /var/lib/della/blobs
 WORKDIR /app
 COPY --from=build --chown=della:della /app /app
 ENV PATH="/app/.venv/bin:$PATH" PYTHONUNBUFFERED=1

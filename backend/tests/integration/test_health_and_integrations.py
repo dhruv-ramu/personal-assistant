@@ -26,17 +26,20 @@ def test_live_while_scheduler_stalled(client, factory, settings, clock) -> None:
     r = client.get("/health/worker", headers=h)
     assert r.status_code == 503 and r.json()["components"]["scheduler"]["status"] == "never_seen"
     run_scheduler_once(factory, clock.now, "s")
-    run_worker_once(factory, settings, clock.now, "w")
+    run_worker_once(factory, settings, clock.now, "w", queue_name="default")
+    run_worker_once(factory, settings, clock.now, "a", queue_name="ai")
     assert client.get("/health/worker", headers=h).status_code == 200
     # Scheduler stops ticking; the worker keeps going; HTTP stays live.
     clock.advance(timedelta(seconds=settings.heartbeat_stale_seconds + 5))
-    run_worker_once(factory, settings, clock.now, "w")
+    run_worker_once(factory, settings, clock.now, "w", queue_name="default")
+    run_worker_once(factory, settings, clock.now, "a", queue_name="ai")
     assert client.get("/health/live").status_code == 200
     r = client.get("/health/worker", headers=h)
     assert r.status_code == 503
     body = r.json()
     assert body["components"]["scheduler"]["status"] == "stalled"
     assert body["components"]["worker"]["status"] == "ok"
+    assert body["components"]["ai-worker"]["status"] == "ok"
 
 
 def test_owner_can_read_worker_health(client, device) -> None:

@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
 from functools import lru_cache
 from typing import Literal
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import Field, SecretStr, field_validator, model_validator
+from pydantic import AliasChoices, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEV_SECRET_PLACEHOLDER = "dev-only-insecure-secret-change-me-0000000000"  # noqa: S105
@@ -25,9 +26,44 @@ class Settings(BaseSettings):
     monitor_token: SecretStr | None = None
     cors_origins: list[str] = Field(default_factory=list)
 
-    ai_provider: Literal["mock"] = "mock"
-    daily_ai_budget_usd: float = 0.60
-    monthly_ai_budget_usd: float = 18.00
+    # ---- AI chat (Gate B1). Model IDs have no defaults: an unset lane is "not configured".
+    ai_provider: Literal["mock", "anthropic", "disabled"] = "mock"
+    anthropic_api_key: SecretStr | None = Field(
+        default=None, validation_alias=AliasChoices("ANTHROPIC_API_KEY", "DELLA_ANTHROPIC_API_KEY")
+    )
+    model_lane_fast: str | None = None
+    model_lane_balanced: str | None = None
+    model_lane_deep: str | None = None
+    # Optional per-request effort (`low`..`max`) sent to models that support it; unset = omit.
+    chat_effort: str | None = None
+    max_chat_output_tokens: int = Field(default=2048, ge=64, le=64000)
+    max_concurrent_ai_runs: int = Field(default=1, ge=1, le=8)
+    max_context_chars: int = Field(default=60_000, ge=2_000)
+    max_history_messages: int = Field(default=30, ge=2)
+    turns_per_minute: int = Field(default=12, ge=1)
+    daily_ai_budget_usd: Decimal = Decimal("0.60")
+    monthly_ai_budget_usd: Decimal = Decimal("18.00")
+    # JSON overrides, e.g. {"my-model": {"input": "1.00", "output": "5.00", "vision": true}}
+    model_registry_overrides: str | None = None
+
+    transcription_provider: Literal["disabled", "openai", "mock"] = "disabled"
+    openai_api_key: SecretStr | None = Field(
+        default=None, validation_alias=AliasChoices("OPENAI_API_KEY", "DELLA_OPENAI_API_KEY")
+    )
+    transcription_model_id: str | None = None
+    # No default price: transcription stays disabled until a verified price is configured.
+    transcription_usd_per_minute: Decimal | None = None
+
+    # ---- Files
+    blob_dir: str = "/var/lib/della/blobs"
+    storage_quota_mb: int = Field(default=2048, ge=1)
+    max_image_mb: int = 10
+    max_audio_mb: int = 25
+    max_audio_seconds: int = 15 * 60
+    max_pdf_mb: int = 20
+    max_pdf_pages: int = 200
+    max_text_mb: int = 2
+    max_attachments_per_turn: int = 4
 
     apns_enabled: bool = False
     google_enabled: bool = False

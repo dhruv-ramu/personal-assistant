@@ -13,6 +13,7 @@ import socket
 import threading
 from collections.abc import Callable
 from datetime import datetime
+from typing import Literal
 
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -21,13 +22,31 @@ from della.config import Settings
 from della.core.trace import new_trace_id, set_trace_id
 from della.db import transaction
 from della.jobs import heartbeat, queue
-from della.jobs.handlers import HANDLERS, Handler, JobContext, RetryableError, TerminalError
+from della.jobs.handlers import (
+    AI_KINDS,
+    Handler,
+    JobContext,
+    RetryableError,
+    TerminalError,
+    get_handlers,
+)
 
 log = logging.getLogger("della.runner")
 
 
 def instance_id(component: str) -> str:
     return f"{component}:{socket.gethostname()}:{os.getpid()}"
+
+
+type Queue = Literal["default", "ai", "all"]
+
+
+def _filters(queue_name: Queue) -> dict[str, tuple[str, ...] | None]:
+    if queue_name == "ai":
+        return {"include_kinds": AI_KINDS, "exclude_kinds": None}
+    if queue_name == "default":
+        return {"include_kinds": None, "exclude_kinds": AI_KINDS}
+    return {"include_kinds": None, "exclude_kinds": None}
 
 
 def run_worker_once(
@@ -38,14 +57,22 @@ def run_worker_once(
     *,
     batch: int = 5,
     handlers: dict[str, Handler] | None = None,
+    queue_name: Queue = "all",
 ) -> int:
-    handlers = handlers or HANDLERS
+    handlers = handlers or get_handlers()
     with transaction(factory) as s:
         leased = queue.lease(
-            s, worker_id=worker_id, now=now(), lease_seconds=settings.job_lease_seconds, limit=batch
+            s,
+            worker_id=worker_id,
+            now=now(),
+            lease_seconds=settings.job_lease_seconds,
+            limit=batch,
+            **_filters(queue_name),
         )
-    ctx = JobContext(factory=factory, settings=settings, now=now)
     for job in leased:
+        ctx = JobContext(
+            factory=factory, settings=settings, now=now, job_id=job.id, worker_id=worker_id
+        )
         set_trace_id(job.trace_id or new_trace_id())
         handler = handlers.get(job.kind)
         try:
@@ -83,7 +110,13 @@ def run_worker_once(
                 extra={"job_id": str(job.id), "job_kind": job.kind},
             )
     with transaction(factory) as s:
-        heartbeat.beat(s, "worker", worker_id, now(), {"last_batch": len(leased)})
+        heartbeat.beat(
+            s,
+            "ai-worker" if queue_name == "ai" else "worker",
+            worker_id,
+            now(),
+            {"last_batch": len(leased)},
+        )
     return len(leased)
 
 
@@ -107,14 +140,24 @@ def _stop_event() -> threading.Event:
 
 
 def worker_forever(
-    factory: sessionmaker[Session], settings: Settings, now: Callable[[], datetime]
+    factory: sessionmaker[Session],
+    settings: Settings,
+    now: Callable[[], datetime],
+    queue_name: Queue = "default",
 ) -> None:
-    wid = instance_id("worker")
+    wid = instance_id("ai-worker" if queue_name == "ai" else "worker")
     stop = _stop_event()
     log.info("worker started", extra={"instance": wid})
     while not stop.is_set():
         try:
-            n = run_worker_once(factory, settings, now, wid)
+            n = run_worker_once(
+                factory,
+                settings,
+                now,
+                wid,
+                queue_name=queue_name,
+                batch=1 if queue_name == "ai" else 5,
+            )
         except Exception:
             log.exception("worker loop error")
             n = 0

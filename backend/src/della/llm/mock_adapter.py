@@ -59,7 +59,8 @@ class MockModel:
             }
         return {
             "type": "chat",
-            "text": f"{MOCK_LABEL}: Your message is saved. Real AI replies arrive in Gate B; "
+            "text": f"{MOCK_LABEL}: Your message is saved. Real AI replies appear once an AI "
+            "provider is configured on your Della server; "
             "for now I can propose tasks (“Remind me to … tomorrow at 6 PM”) "
             "and locations (“Remember the adapter is in the drawer”).",
         }

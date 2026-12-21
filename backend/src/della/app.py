@@ -12,7 +12,17 @@ from fastapi.responses import JSONResponse, Response
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from della.api.deps import AppContext
-from della.api.v1 import auth, chat, devices, health, integrations, tasks
+from della.api.v1 import (
+    ai,
+    artifacts,
+    auth,
+    chat,
+    conversations,
+    devices,
+    health,
+    integrations,
+    tasks,
+)
 from della.config import Settings, get_settings
 from della.core.clock import Clock, SystemClock
 from della.core.errors import AppError
@@ -75,6 +85,8 @@ def create_app(settings: Settings | None = None, clock: Clock | None = None) -> 
                 "Idempotency-Key",
                 "If-Match",
                 "X-Request-ID",
+                "Last-Event-ID",
+                "X-Content-SHA256",
             ],
         )
 
@@ -142,7 +154,10 @@ def create_app(settings: Settings | None = None, clock: Clock | None = None) -> 
         auth.router,
         devices.router,
         tasks.router,
+        conversations.router,
         chat.router,
+        artifacts.router,
+        ai.router,
         integrations.router,
     ):
         app.include_router(router)

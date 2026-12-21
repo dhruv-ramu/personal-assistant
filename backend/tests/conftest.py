@@ -39,6 +39,22 @@ SECRET = "test-secret-key-0123456789abcdef0123456789"
 MONITOR = "monitor-token-for-tests-000000"
 
 
+@pytest.fixture(autouse=True)
+def _no_external_network(monkeypatch: pytest.MonkeyPatch) -> None:
+    """B1-34: tests can never reach a real (paid) provider. Only loopback DB traffic is allowed."""
+    import socket
+
+    real = socket.create_connection
+
+    def guarded(address: Any, *args: Any, **kwargs: Any) -> Any:
+        host = address[0] if isinstance(address, tuple) else address
+        if host not in ("127.0.0.1", "localhost", "::1"):
+            raise RuntimeError(f"external network access blocked in tests: {host}")
+        return real(address, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "create_connection", guarded)
+
+
 def _recreate_database() -> None:
     admin = create_engine(_url.set(database="postgres"), isolation_level="AUTOCOMMIT")
     with admin.connect() as c:
@@ -80,7 +96,7 @@ def _clean(request: pytest.FixtureRequest) -> Iterator[None]:
 
 
 @pytest.fixture
-def settings(migrated_db: str) -> Settings:
+def settings(migrated_db: str, tmp_path: Any) -> Settings:
     return Settings(
         env="test",
         database_url=SecretStr(migrated_db),
@@ -88,6 +104,11 @@ def settings(migrated_db: str) -> Settings:
         monitor_token=SecretStr(MONITOR),
         log_level="WARNING",
         default_timezone="America/Los_Angeles",
+        ai_provider="mock",
+        transcription_provider="disabled",
+        blob_dir=str(tmp_path / "blobs"),
+        anthropic_api_key=None,
+        openai_api_key=None,
     )
 
 

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Any, ClassVar
 
 from sqlalchemy import (
@@ -21,6 +22,7 @@ from sqlalchemy import (
     Identity,
     Index,
     Integer,
+    Numeric,
     SmallInteger,
     String,
     Text,
@@ -246,6 +248,56 @@ class Artifact(Base):
     classification: Mapped[str] = mapped_column(String(20), default="private")
     scanning_state: Mapped[str] = mapped_column(String(20), default="pending")
     index_state: Mapped[str] = mapped_column(String(20), default="pending")
+    kind: Mapped[str | None] = mapped_column(String(10))
+    storage_key: Mapped[str | None] = mapped_column(String(200), unique=True)
+    processing_state: Mapped[str] = mapped_column(String(20), default="ready")
+    extraction_error: Mapped[str | None] = mapped_column(String(200))
+    width: Mapped[int | None] = mapped_column(Integer)
+    height: Mapped[int | None] = mapped_column(Integer)
+    duration_ms: Mapped[int | None] = mapped_column(Integer)
+    page_count: Mapped[int | None] = mapped_column(Integer)
+    device_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("devices.id"))
+    retention_policy: Mapped[str] = mapped_column(String(30), default="keep_until_deleted")
+    deleted_at: Mapped[datetime | None] = _ts(nullable=True)
+    __table_args__ = (
+        CheckConstraint(
+            "kind IS NULL OR kind IN ('image','audio','pdf','text')", name="artifacts_kind"
+        ),
+        CheckConstraint(
+            "processing_state IN ('processing','ready','requires_ocr','failed','deleted')",
+            name="artifacts_processing_state",
+        ),
+        Index(
+            "artifacts_owner_sha_live_idx",
+            "owner_id",
+            "domain_id",
+            "sha256",
+            unique=True,
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
+    )
+
+
+class ArtifactSegment(Base):
+    """Extracted text with source spans (PDF page / offsets). Provenance for grounding."""
+
+    __tablename__ = "artifact_segments"
+    id: Mapped[uuid.UUID] = _id()
+    artifact_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("artifacts.id"))
+    ordinal: Mapped[int] = mapped_column(Integer)
+    page_number: Mapped[int | None] = mapped_column(Integer)
+    text: Mapped[str] = mapped_column(Text)
+    start_offset: Mapped[int] = mapped_column(Integer)
+    end_offset: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = _ts()
+    __table_args__ = (UniqueConstraint("artifact_id", "ordinal"),)
+
+
+class MessageAttachment(Base):
+    __tablename__ = "message_attachments"
+    message_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("messages.id"), primary_key=True)
+    artifact_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("artifacts.id"), primary_key=True)
+    ordinal: Mapped[int] = mapped_column(SmallInteger)
 
 
 # --------------------------------------------------------------------------- memory (stubs)
@@ -319,9 +371,24 @@ class Message(Base):
     proposal_state: Mapped[str | None] = mapped_column(String(20))
     seq: Mapped[int] = mapped_column(BigInteger, Identity(always=True), unique=True)
     created_at: Mapped[datetime] = _ts()
+    conversation_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("conversations.id"))
+    # pending -> processing -> completed | failed | interrupted | cancelled (assistant replies);
+    # user messages are written `completed`. Finalized rows are never rewritten.
+    status: Mapped[str] = mapped_column(String(20), default="completed")
+    run_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    sources_json: Mapped[list[Any] | None] = mapped_column(JSONB)
+    updated_at: Mapped[datetime | None] = _ts(nullable=True)
     __table_args__ = (
         CheckConstraint("role IN ('user','assistant','system')", name="messages_role"),
-        CheckConstraint("char_length(body) BETWEEN 1 AND 20000", name="messages_body_len"),
+        CheckConstraint(
+            "char_length(body) <= 200000 AND (role = 'assistant' OR char_length(body) >= 1)",
+            name="messages_body_len_v2",
+        ),
+        CheckConstraint(
+            "status IN ('pending','processing','completed','failed','interrupted','cancelled')",
+            name="messages_status",
+        ),
+        Index("messages_conversation_seq_idx", "conversation_id", "seq"),
         CheckConstraint(
             "proposal_state IS NULL OR proposal_state IN ('proposed','confirmed','dismissed')",
             name="messages_proposal_state",
@@ -333,6 +400,135 @@ class Message(Base):
             "reply_to_id",
             unique=True,
             postgresql_where=text("role = 'assistant'"),
+        ),
+    )
+
+
+class Conversation(Base):
+    __tablename__ = "conversations"
+    id: Mapped[uuid.UUID] = _id()
+    owner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    domain_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("security_domains.id"))
+    title: Mapped[str] = mapped_column(String(200))
+    last_message_preview: Mapped[str | None] = mapped_column(String(200))
+    created_at: Mapped[datetime] = _ts()
+    updated_at: Mapped[datetime] = _ts()
+    archived_at: Mapped[datetime | None] = _ts(nullable=True)
+    version: Mapped[int] = mapped_column(BigInteger, default=1)
+    __table_args__ = (Index("conversations_owner_updated_idx", "owner_id", "updated_at"),)
+
+
+class AIRun(Base):
+    __tablename__ = "ai_runs"
+    id: Mapped[uuid.UUID] = _id()
+    owner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    conversation_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("conversations.id"))
+    user_message_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("messages.id"), unique=True)
+    assistant_message_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("messages.id"), unique=True)
+    provider: Mapped[str] = mapped_column(String(30))
+    model_id: Mapped[str] = mapped_column(String(100))
+    lane: Mapped[str] = mapped_column(String(20))
+    state: Mapped[str] = mapped_column(String(20), default="queued")
+    input_tokens: Mapped[int | None] = mapped_column(Integer)
+    output_tokens: Mapped[int | None] = mapped_column(Integer)
+    estimated_cost_usd: Mapped[Decimal] = mapped_column(Numeric(12, 6))
+    final_cost_usd: Mapped[Decimal | None] = mapped_column(Numeric(12, 6))
+    usage_source: Mapped[str] = mapped_column(String(20), default="reserved")
+    created_at: Mapped[datetime] = _ts()
+    started_at: Mapped[datetime | None] = _ts(nullable=True)
+    finished_at: Mapped[datetime | None] = _ts(nullable=True)
+    last_event_seq: Mapped[int] = mapped_column(BigInteger, default=0)
+    context_limited: Mapped[bool] = mapped_column(Boolean, default=False)
+    error_class: Mapped[str | None] = mapped_column(String(60))
+    error_safe_message: Mapped[str | None] = mapped_column(String(300))
+    provider_request_id: Mapped[str | None] = mapped_column(String(120))
+    trace_id: Mapped[str | None] = mapped_column(String(64))
+    __table_args__ = (
+        CheckConstraint(
+            "state IN ('queued','running','completed','failed','interrupted',"
+            "'cancel_requested','cancelled','budget_rejected')",
+            name="ai_runs_state",
+        ),
+        Index("ai_runs_owner_state_idx", "owner_id", "state"),
+    )
+
+
+class AIRunEvent(Base):
+    """Replayable, at-least-once event log for a run. `seq` is monotonic per run."""
+
+    __tablename__ = "ai_run_events"
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    run_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("ai_runs.id"))
+    seq: Mapped[int] = mapped_column(BigInteger)
+    type: Mapped[str] = mapped_column(String(30))
+    payload_json: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = _ts()
+    __table_args__ = (UniqueConstraint("run_id", "seq"),)
+
+
+class AIUsageLedger(Base):
+    """Budget reservations and settled usage. Money is NUMERIC, never float."""
+
+    __tablename__ = "ai_usage_ledger"
+    id: Mapped[uuid.UUID] = _id()
+    owner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    run_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("ai_runs.id"), unique=True)
+    transcription_job_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("transcription_jobs.id"), unique=True
+    )
+    kind: Mapped[str] = mapped_column(String(20))
+    provider: Mapped[str] = mapped_column(String(30))
+    model_id: Mapped[str] = mapped_column(String(100))
+    billing_day: Mapped[date] = mapped_column(Date)
+    billing_month: Mapped[str] = mapped_column(String(7))
+    currency: Mapped[str] = mapped_column(String(3), default="USD")
+    reserved_usd: Mapped[Decimal] = mapped_column(Numeric(12, 6))
+    actual_usd: Mapped[Decimal | None] = mapped_column(Numeric(12, 6))
+    input_tokens: Mapped[int | None] = mapped_column(Integer)
+    output_tokens: Mapped[int | None] = mapped_column(Integer)
+    audio_seconds: Mapped[int | None] = mapped_column(Integer)
+    pricing_version: Mapped[str] = mapped_column(String(40))
+    usage_source: Mapped[str] = mapped_column(String(20))
+    state: Mapped[str] = mapped_column(String(20), default="reserved")
+    created_at: Mapped[datetime] = _ts()
+    updated_at: Mapped[datetime] = _ts()
+    __table_args__ = (
+        CheckConstraint("state IN ('reserved','settled','released')", name="ai_ledger_state"),
+        CheckConstraint(
+            "usage_source IN ('reserved','provider_final','estimate','unavailable','mock')",
+            name="ai_ledger_usage_source",
+        ),
+        Index("ai_ledger_owner_month_idx", "owner_id", "billing_month"),
+    )
+
+
+class TranscriptionJob(Base):
+    __tablename__ = "transcription_jobs"
+    id: Mapped[uuid.UUID] = _id()
+    owner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    artifact_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("artifacts.id"))
+    provider: Mapped[str] = mapped_column(String(30))
+    model_id: Mapped[str] = mapped_column(String(100))
+    state: Mapped[str] = mapped_column(String(20), default="queued")
+    transcript_text: Mapped[str | None] = mapped_column(Text)
+    segments_json: Mapped[list[Any] | None] = mapped_column(JSONB)
+    is_mock: Mapped[bool] = mapped_column(Boolean, default=False)
+    error_code: Mapped[str | None] = mapped_column(String(60))
+    error_safe_message: Mapped[str | None] = mapped_column(String(300))
+    cost_usd: Mapped[Decimal | None] = mapped_column(Numeric(12, 6))
+    created_at: Mapped[datetime] = _ts()
+    finished_at: Mapped[datetime | None] = _ts(nullable=True)
+    __table_args__ = (
+        CheckConstraint(
+            "state IN ('queued','processing','completed','failed')", name="transcription_jobs_state"
+        ),
+        Index(
+            "transcription_one_live_idx",
+            "artifact_id",
+            "provider",
+            "model_id",
+            unique=True,
+            postgresql_where=text("state <> 'failed'"),
         ),
     )
 

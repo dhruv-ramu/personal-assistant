@@ -89,3 +89,27 @@ class PairCompleteIn(_In):
 
 class RefreshIn(_In):
     refresh_token: str = Field(min_length=10, max_length=200)
+
+
+class TurnIn(_In):
+    conversation_id: uuid.UUID | None = None
+    client_event_id: uuid.UUID
+    text: str = Field(default="", max_length=20000)
+    attachment_ids: list[uuid.UUID] = Field(default_factory=list, max_length=10)
+    requested_model_lane: Literal["fast", "balanced", "deep"] = "balanced"
+    client_timezone: str | None = Field(default=None, max_length=64)
+    security_domain: str = "personal"
+
+
+class ConversationCreateIn(_In):
+    title: str | None = Field(default=None, max_length=200)
+    security_domain: str = "personal"
+
+
+class ConversationPatchIn(_In):
+    title: str | None = Field(default=None, max_length=200)
+    archived: bool | None = None
+
+
+class TranscriptionIn(_In):
+    artifact_id: uuid.UUID

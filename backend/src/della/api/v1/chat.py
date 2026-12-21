@@ -1,16 +1,22 @@
+"""Gate A chat endpoints, kept for compatibility. New clients use /v1/chat/turns and
+/v1/chat/conversations. A legacy message becomes a turn in the most recent conversation."""
+
 from __future__ import annotations
 
 import uuid
 from typing import Any
 
 from fastapi import APIRouter, Query
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from della.api.deps import Auth, Ctx, IdemKey, actor_of, envelope, mutate
 from della.api.schemas import MessageIn
 from della.db import transaction
+from della.domain import chat as chat_svc
 from della.domain import messages as svc
 from della.llm import tools
+from della.models import Conversation, Message
 
 router = APIRouter(prefix="/v1/chat", tags=["chat"])
 
@@ -18,19 +24,40 @@ router = APIRouter(prefix="/v1/chat", tags=["chat"])
 @router.post("/messages")
 def post_message(body: MessageIn, p: Auth, ctx: Ctx, idempotency_key: IdemKey = None) -> Any:
     def fn(s: Session) -> tuple[int, dict[str, Any]]:
-        m = svc.append_user_message(
+        domain_id = p.scope.require(body.security_domain)
+        conv = s.scalar(
+            select(Conversation)
+            .where(
+                Conversation.owner_id == p.owner_id,
+                Conversation.domain_id == domain_id,
+                Conversation.archived_at.is_(None),
+            )
+            .order_by(Conversation.updated_at.desc())
+            .limit(1)
+        )
+        receipt = chat_svc.submit_turn(
             s,
+            ctx.settings,
             owner_id=p.owner_id,
             device_id=p.device_id,
             scope=p.scope,
             now=ctx.clock.now(),
-            body=body.body,
+            conversation_id=conv.id if conv else None,
+            client_event_id=body.client_message_id,
+            text=body.body,
+            attachment_ids=[],
+            lane="balanced",
             domain=body.security_domain,
-            client_message_id=body.client_message_id,
         )
-        out = svc.serialize(m, p.scope)
-        out["receipt"] = "persisted"
-        out["reply_state"] = "queued"
+        msg = s.get(Message, uuid.UUID(receipt["user_message_id"]))
+        assert msg is not None
+        out = chat_svc.serialize_message(msg, p.scope)
+        out.update(
+            receipt=receipt["run_state"] and "persisted",
+            reply_state="queued",
+            run_id=receipt["run_id"],
+            stream_path=receipt["stream_path"],
+        )
         return 201, out
 
     key = idempotency_key or f"client-message:{body.client_message_id}"
@@ -62,7 +89,7 @@ def get_messages(
             before_seq=before_seq,
             limit=limit,
         )
-        return envelope([svc.serialize(m, p.scope) for m in rows], next_cursor=cursor)
+        return envelope([chat_svc.serialize_message(m, p.scope) for m in rows], next_cursor=cursor)
 
 
 @router.post("/proposals/{message_id}/confirm")

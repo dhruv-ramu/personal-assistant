@@ -28,7 +28,11 @@ def test_message_persisted_before_receipt_and_deduped(client, device, factory) -
     with factory() as s:
         assert s.scalar(select(func.count()).select_from(IngestionEvent)) == 1
     msgs = client.get("/v1/chat/messages", headers=device.headers).json()["data"]
-    assert [m["body"] for m in msgs] == ["hello"]
+    # The reply placeholder exists immediately (pending) so the stream has a stable message id.
+    assert [(m["role"], m["body"], m["status"]) for m in msgs] == [
+        ("user", "hello", "completed"),
+        ("assistant", "", "pending"),
+    ]
 
 
 def test_mock_reply_labelled_and_paged(client, device, factory, settings, clock) -> None:
@@ -80,23 +84,34 @@ def test_memory_proposal_confirm_records_provenance(
 def test_invalid_model_output_is_rejected_not_written(
     client, device, factory, settings, clock, monkeypatch
 ) -> None:
-    from della.llm import mock_adapter
+    from della.llm import mock_chat
+    from della.llm.chat import ProposalCandidate, StreamFinished, TextDelta
 
-    monkeypatch.setattr(
-        mock_adapter.MockModel,
-        "respond",
-        lambda self, req: {
-            "type": "task_proposal",
-            "title": "x",
-            "due": {"kind": "datetime", "at": "not-a-date"},
-        },
-    )
+    def bad(self, request):
+        yield TextDelta("Sure.")
+        yield ProposalCandidate(
+            {
+                "type": "task",
+                "title": "x",
+                "due_kind": "datetime",
+                "due_value": "not-a-date",
+                "timezone": "Nowhere/Zone",
+                "priority": 2,
+                "confidence": "high",
+            }
+        )
+        yield StreamFinished("end_turn")
+
+    monkeypatch.setattr(mock_chat.MockChatProvider, "stream_chat", bad)
     send(client, device, "anything")
     run_worker_once(factory, settings, clock.now, "w")
     with factory() as s:
         assert s.scalar(select(func.count()).select_from(Task)) == 0
     msgs = client.get("/v1/chat/messages", headers=device.headers).json()["data"]
-    assert [m["role"] for m in msgs] == ["user"]
+    assert [(m["role"], m["status"], m["proposal"]) for m in msgs] == [
+        ("user", "completed", None),
+        ("assistant", "completed", None),
+    ]
 
 
 def test_clarification_and_dismiss(client, device, factory, settings, clock) -> None:
