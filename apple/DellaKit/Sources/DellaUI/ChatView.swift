@@ -266,10 +266,13 @@ struct MessageBubble: View {
 }
 
 public struct ActionProposalCard: View {
+    @Environment(AppModel.self) private var app
     let proposal: ProposalDTO
     let state: String?
+    var messageId: String? = nil
     let onConfirm: () -> Void
     let onDismiss: () -> Void
+    @State private var preview: ReminderPreviewDTO?
 
     public var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.s) {
@@ -277,19 +280,25 @@ public struct ActionProposalCard: View {
                   systemImage: proposal.type == "task_proposal" ? "checklist" : "brain")
                 .font(.caption.bold()).foregroundStyle(Theme.accent)
             if let title = proposal.title { Text(title).font(.headline) }
-            if let due = proposal.due, let label = DellaDates.dueLabel(due) { Text("Due \(label)").font(.subheadline) }
+            if proposal.type == "task_proposal" { taskDetails }
             if let s = proposal.subject, let o = proposal.object { Text("\(s) — \(o)").font(.subheadline) }
             switch state {
             case "proposed":
                 HStack {
-                    Button(proposal.type == "task_proposal" ? "Confirm task" : "Save", action: onConfirm)
+                    Button(proposal.type == "task_proposal" ? "Create task" : "Save", action: onConfirm)
                         .buttonStyle(.borderedProminent).tint(Theme.accent)
                         .accessibilityIdentifier("confirm:\(proposal.title ?? proposal.subject ?? "")")
-                    Button("Dismiss", action: onDismiss).buttonStyle(.bordered)
+                    Button("Cancel", action: onDismiss).buttonStyle(.bordered)
                 }
                 .frame(minHeight: Theme.minTapTarget)
+                if proposal.type == "task_proposal" {
+                    Text("Want different details? Cancel and add it in Tasks.").font(.caption2).foregroundStyle(.secondary)
+                }
             case "confirmed":
-                Label("Saved", systemImage: "checkmark.circle.fill").foregroundStyle(Theme.accent).font(.subheadline)
+                Label(messageId.flatMap { app.reminders.proposalOutcomes[$0] } ?? "Saved", systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(Theme.accent).font(.subheadline)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("proposal.outcome")
             case "dismissed":
                 Text("Dismissed").foregroundStyle(.secondary).font(.subheadline)
             default:
@@ -298,6 +307,26 @@ public struct ActionProposalCard: View {
         }
         .card()
         .overlay(RoundedRectangle(cornerRadius: Theme.cornerRadius).strokeBorder(Theme.accent.opacity(0.4)))
+        .task(id: state) {
+            guard state == "proposed", proposal.type == "task_proposal", let due = proposal.due, let api = app.api else { return }
+            preview = try? await api.previewReminders(ReminderPreviewRequest(due: due, priority: proposal.priority ?? 2,
+                                                                             reminderPolicy: proposal.reminderPolicy))
+        }
+    }
+
+    @ViewBuilder private var taskDetails: some View {
+        if let due = proposal.due, let label = DellaDates.fullDueLabel(due, homeTimeZone: app.homeTimeZone) {
+            Text("Due: \(label)").font(.subheadline)
+            if let tz = due.timezone { Text(tz).font(.caption).foregroundStyle(.secondary) }
+        } else {
+            Text("No due date").font(.subheadline)
+        }
+        if let src = proposal.dueSourceText { Text("From “\(src)”").font(.caption).foregroundStyle(.secondary) }
+        if let p = preview, state == "proposed" {
+            Text(p.reminders.isEmpty ? "Reminder: none scheduled"
+                 : "Reminder: " + p.reminders.map { DellaDates.reminderLabel($0.fireAt, in: app.homeTimeZone) }.joined(separator: ", "))
+                .font(.caption)
+        }
     }
 }
 

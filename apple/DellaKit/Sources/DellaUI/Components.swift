@@ -200,5 +200,6 @@ public struct LaterFeature: Identifiable, Equatable, Sendable {
     public static let calendar = LaterFeature(id: "Calendar", gate: "Gate D", detail: "Read-only Google Calendar first. Della will show how fresh calendar data is and never assume it is complete.")
     public static let memorySearch = LaterFeature(id: "Memory search", gate: "Gate C", detail: "Search notes, items and documents with the source and last-confirmed time for every result.")
     public static let contacts = LaterFeature(id: "Contacts", gate: "Gate C", detail: "Della asks for Contacts access only when you turn this on, and supports limited access.")
-    public static let notifications = LaterFeature(id: "Notifications", gate: "Gate B", detail: "Push and local reminders with acknowledge and snooze. Gate A only records reminders on the server.")
+    public static let planToday = LaterFeature(id: "Daily check-in", gate: "a later update", detail: "A morning plan and evening review built from your saved tasks, confirmed by you. Nothing is planned or marked done automatically.")
+    public static let recurrence = LaterFeature(id: "Repeating tasks", gate: "a later update", detail: "Daily, weekly and monthly repeats. Until then, create each occurrence as its own task.")
 }

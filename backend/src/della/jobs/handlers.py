@@ -1,7 +1,8 @@
 """Job handlers. Each runs *outside* the lease transaction and opens its own short transaction.
 
-Gate A has no live push provider: `reminder.fire` records acceptance by an internal MOCK SINK.
-That is not a notification on any device and is never reported as one."""
+There is no live push provider: the iPhone's own local notifications are the alert channel.
+`reminder.fire` only records that a reminder's time passed on the server (plus an internal test
+sink when DELLA_NOTIFICATION_SINK=mock). It never reports a device notification."""
 
 from __future__ import annotations
 
@@ -16,8 +17,6 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from della.config import Settings
 from della.db import transaction
-from della.domain.reminders import OPEN_STATES
-from della.models import NotificationAttempt, ReminderInstance, Task
 
 log = logging.getLogger("della.jobs")
 
@@ -54,39 +53,19 @@ Handler = Callable[[JobContext, dict[str, Any]], None]
 
 
 def reminder_fire(ctx: JobContext, payload: dict[str, Any]) -> None:
+    """The reminder's time arrived. Re-checks the instance and task first: a job for a reminder
+    that was superseded/acknowledged/completed meanwhile finishes as an audited no-op."""
+    from della.reminders.service import ReminderConfig, fire_due
+
     try:
         rid = uuid.UUID(str(payload["reminder_instance_id"]))
     except (KeyError, ValueError) as exc:
         raise TerminalError("malformed reminder payload") from exc
     with transaction(ctx.factory) as s:
-        inst = s.get(ReminderInstance, rid, with_for_update=True)
-        if inst is None:
-            raise TerminalError("reminder instance missing")
-        task = s.get(Task, inst.task_id)
-        now = ctx.now()
-        if (
-            inst.state != "scheduled"
-            or task is None
-            or task.state not in OPEN_STATES
-            or task.version != inst.task_version
-        ):
-            if inst.state == "scheduled":
-                inst.state, inst.cancelled_at = "obsolete", now
-            log.info("reminder obsolete; not sent", extra={"reminder_id": str(rid)})
-            return
-        s.add(
-            NotificationAttempt(
-                reminder_instance_id=inst.id,
-                channel="mock_sink",
-                attempted_at=now,
-                state="accepted_by_mock_sink",
-            )
-        )
-        inst.state = "fired"
-        log.info(
-            "MOCK DELIVERY: reminder accepted by internal mock sink (no device notified)",
-            extra={"reminder_id": str(rid), "task_id": str(task.id)},
-        )
+        reason = fire_due(s, rid, ctx.now(), ReminderConfig.from_settings(ctx.settings))
+    if reason == "missing":
+        raise TerminalError("reminder instance missing")
+    log.info("reminder job processed", extra={"reminder_id": str(rid), "reason_code": reason})
 
 
 def legacy_chat_respond(ctx: JobContext, payload: dict[str, Any]) -> None:

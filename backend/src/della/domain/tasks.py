@@ -5,7 +5,7 @@ from __future__ import annotations
 import base64
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any, Literal
 
 from sqlalchemy import Select, and_, or_, select
@@ -15,11 +15,23 @@ from della.audit import log as audit
 from della.core.errors import Conflict, NotFound, ValidationFailed
 from della.domain.dates import NO_DUE, Due, is_overdue, local_time_on, local_today, zone
 from della.domain.domains import DomainScope
-from della.domain.reminders import OPEN_STATES, cancel_pending, reconcile
-from della.models import ReminderInstance, Task, TaskEvent
+from della.models import Task, TaskEvent
+from della.reminders.policies import DEFAULTS, PRIORITY_LABELS
+from della.reminders.service import (
+    OPEN_STATES,
+    ReminderConfig,
+    reconcile_task,
+    task_reminders,
+)
 
 SETTABLE_STATES = frozenset(OPEN_STATES)
-View = Literal["today", "upcoming", "all", "open", "completed"]
+POLICY_SLUGS = frozenset(p.slug for p in DEFAULTS)
+MAX_FUTURE = timedelta(days=365 * 5)
+# Changing any of these re-plans the task's reminders.
+REPLAN_FIELDS = frozenset(
+    {"due", "state", "priority", "reminder_policy", "remind_at", "notifications_muted"}
+)
+View = Literal["today", "upcoming", "all", "open", "completed", "waiting"]
 
 
 @dataclass(frozen=True)
@@ -65,10 +77,15 @@ def serialize(task: Task, scope: DomainScope, now: datetime, home_tz: str) -> di
         "detail": task.detail,
         "state": task.state,
         "priority": task.priority,
+        "priority_label": PRIORITY_LABELS.get(task.priority, "normal"),
         "domain": scope.slug_for(task.domain_id),
         "due": due_json(due),
         "is_overdue": is_overdue(due, now, home_tz, open_task=task.state in OPEN_STATES),
         "version": task.version,
+        "reminder_policy": task.reminder_policy,
+        "remind_at": task.remind_at.isoformat().replace("+00:00", "Z") if task.remind_at else None,
+        "notifications_muted": task.notifications_muted,
+        "due_source_text": task.due_source_text,
         "source": {"kind": task.source_kind, "ref": task.source_ref},
         "completed_at": task.completed_at.isoformat() if task.completed_at else None,
         "created_at": task.created_at.isoformat(),
@@ -115,13 +132,18 @@ def create_task(
     source_ref: str | None = None,
     source_event_id: uuid.UUID | None = None,
     state: str = "planned",
-    date_only_time: str,
+    reminders: ReminderConfig,
+    reminder_policy: str | None = None,
+    remind_at: datetime | None = None,
+    notifications_muted: bool = False,
+    due_source_text: str | None = None,
 ) -> Task:
     title = title.strip()
     if not title:
         raise ValidationFailed("Title must not be empty.", code="title_required")
     if state not in SETTABLE_STATES:
         raise ValidationFailed("New tasks must start in an open state.", code="invalid_state")
+    _check_reminder_fields(reminder_policy, remind_at, now)
     task = Task(
         id=uuid.uuid4(),
         owner_id=actor.owner_id,
@@ -136,12 +158,18 @@ def create_task(
         version=1,
         created_at=now,
         updated_at=now,
+        reminder_policy=reminder_policy,
+        remind_at=remind_at,
+        notifications_muted=notifications_muted,
+        due_source_text=(due_source_text or None) and due_source_text[:500],
     )
     _apply_due(task, due)
     session.add(task)
     session.flush()
     _event(session, task, actor, now, "created", None, {"due": due_json(due), "priority": priority})
-    reconcile(session, task, due, actor.home_timezone, now, date_only_time)
+    reconcile_task(
+        session, task, home_tz=actor.home_timezone, now=now, cfg=reminders, reason="task_created"
+    )
     audit.record(
         session,
         now=now,
@@ -155,6 +183,18 @@ def create_task(
         metadata={"domain": domain, "source_kind": source_kind},
     )
     return task
+
+
+def _check_reminder_fields(policy: str | None, remind_at: datetime | None, now: datetime) -> None:
+    if policy is not None and policy not in POLICY_SLUGS:
+        raise ValidationFailed(
+            f"Unknown reminder policy {policy!r}.", code="unknown_reminder_policy"
+        )
+    if remind_at is not None:
+        if remind_at.tzinfo is None:
+            raise ValidationFailed("remind_at needs a UTC offset.", code="invalid_remind_at")
+        if remind_at > now + MAX_FUTURE:
+            raise ValidationFailed("remind_at is too far in the future.", code="invalid_remind_at")
 
 
 def _scoped(scope: DomainScope, owner_id: uuid.UUID) -> Select[Any]:
@@ -201,11 +241,15 @@ def update_task(
     task_id: uuid.UUID,
     expected_version: int,
     changes: dict[str, Any],
-    date_only_time: str,
+    reminders: ReminderConfig,
 ) -> Task:
     task = get_task(session, actor.owner_id, scope, task_id, for_update=True)
     _check_version(task, expected_version, scope, now, actor.home_timezone)
-    if task.state in ("completed", "cancelled") and set(changes) - {"title", "detail"}:
+    if task.state in ("completed", "cancelled") and set(changes) - {
+        "title",
+        "detail",
+        "due_source_text",
+    }:
         raise Conflict("Reopen the task before changing its schedule or state.", code="task_closed")
     before = task.state
     diff: dict[str, Any] = {}
@@ -224,6 +268,12 @@ def update_task(
     if "domain" in changes:
         task.domain_id = scope.require(changes["domain"])
         diff["domain"] = changes["domain"]
+    if "reminder_policy" in changes or "remind_at" in changes:
+        _check_reminder_fields(changes.get("reminder_policy"), changes.get("remind_at"), now)
+    for f in ("reminder_policy", "remind_at", "notifications_muted", "due_source_text"):
+        if f in changes:
+            diff[f] = True
+            setattr(task, f, changes[f])
     if "state" in changes:
         if changes["state"] not in SETTABLE_STATES:
             raise ValidationFailed(
@@ -238,8 +288,15 @@ def update_task(
     task.version += 1
     task.updated_at = now
     _event(session, task, actor, now, "updated", before, diff)
-    if due_changed or "state" in changes:
-        reconcile(session, task, due_of(task), actor.home_timezone, now, date_only_time)
+    if REPLAN_FIELDS & set(changes):
+        reconcile_task(
+            session,
+            task,
+            home_tz=actor.home_timezone,
+            now=now,
+            cfg=reminders,
+            reason="task_updated",
+        )
     audit.record(
         session,
         now=now,
@@ -264,18 +321,25 @@ def complete_task(
     task_id: uuid.UUID,
     expected_version: int,
     note: str | None,
+    reminders: ReminderConfig,
 ) -> Task:
     task = get_task(session, actor.owner_id, scope, task_id, for_update=True)
-    _check_version(task, expected_version, scope, now, actor.home_timezone)
     if task.state == "completed":
-        raise Conflict("Task is already completed.", code="already_completed")
+        raise Conflict(
+            "Task is already completed.",
+            code="already_completed",
+            details={"current": serialize(task, scope, now, actor.home_timezone)},
+        )
+    _check_version(task, expected_version, scope, now, actor.home_timezone)
     before = task.state
     task.state, task.completed_at = "completed", now
     task.version += 1
     task.updated_at = now
     _event(session, task, actor, now, "completed", before, {"note": bool(note)})
 
-    cancelled = cancel_pending(session, task.id, now, reason="cancelled")
+    cancelled = reconcile_task(
+        session, task, home_tz=actor.home_timezone, now=now, cfg=reminders, reason="task_completed"
+    ).superseded
     audit.record(
         session,
         now=now,
@@ -300,7 +364,7 @@ def reopen_task(
     task_id: uuid.UUID,
     expected_version: int,
     reason: str,
-    date_only_time: str,
+    reminders: ReminderConfig,
 ) -> Task:
     task = get_task(session, actor.owner_id, scope, task_id, for_update=True)
     _check_version(task, expected_version, scope, now, actor.home_timezone)
@@ -311,7 +375,9 @@ def reopen_task(
     task.version += 1
     task.updated_at = now
     _event(session, task, actor, now, "reopened", before, {"reason": reason[:500]})
-    reconcile(session, task, due_of(task), actor.home_timezone, now, date_only_time)
+    reconcile_task(
+        session, task, home_tz=actor.home_timezone, now=now, cfg=reminders, reason="task_reopened"
+    )
     audit.record(
         session,
         now=now,
@@ -337,10 +403,32 @@ def list_tasks(
     domain: str | None,
     limit: int,
     cursor: str | None,
+    state: str | None = None,
+    min_priority: int | None = None,
+    due_from: date | None = None,
+    due_to: date | None = None,
 ) -> tuple[list[Task], str | None]:
     stmt = _scoped(scope, owner_id)
     if domain is not None:
         stmt = stmt.where(Task.domain_id == scope.require(domain))
+    if state is not None:
+        stmt = stmt.where(Task.state == state)
+    if min_priority is not None:
+        stmt = stmt.where(Task.priority >= min_priority)
+    if view == "waiting":
+        stmt = stmt.where(Task.state.in_(("waiting", "blocked")))
+    if due_from is not None or due_to is not None:
+        # Local-date window in the owner's zone; date-only deadlines compare as dates.
+        lo = due_from or date(1970, 1, 1)
+        hi = due_to or date(9999, 12, 30)
+        lo_utc = datetime.combine(lo, datetime.min.time(), zone(home_tz))
+        hi_utc = datetime.combine(hi + timedelta(days=1), datetime.min.time(), zone(home_tz))
+        stmt = stmt.where(
+            or_(
+                and_(Task.due_kind == "datetime", Task.due_at >= lo_utc, Task.due_at < hi_utc),
+                and_(Task.due_kind == "date", Task.due_date >= lo, Task.due_date <= hi),
+            )
+        )
     open_states = tuple(OPEN_STATES)
     today = local_today(now, home_tz)
     if view in ("today", "upcoming", "open"):
@@ -418,18 +506,4 @@ def history(session: Session, task_id: uuid.UUID) -> list[dict[str, Any]]:
 
 
 def reminders(session: Session, task_id: uuid.UUID) -> list[dict[str, Any]]:
-    rows = session.scalars(
-        select(ReminderInstance)
-        .where(ReminderInstance.task_id == task_id)
-        .order_by(ReminderInstance.created_at)
-    )
-    return [
-        {
-            "id": str(r.id),
-            "kind": r.kind,
-            "fire_at": r.fire_at.isoformat(),
-            "state": r.state,
-            "task_version": r.task_version,
-        }
-        for r in rows
-    ]
+    return task_reminders(session, task_id)

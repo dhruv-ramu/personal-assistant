@@ -82,8 +82,24 @@ public struct TaskDTO: Decodable, Sendable, Identifiable, Equatable, Hashable {
     public let updatedAt: String
     public let history: [TaskEventDTO]?
     public let reminders: [ReminderDTO]?
+    // Gate B2 (optional so older payloads decode)
+    public let priorityLabel: String?
+    public let reminderPolicy: String?
+    public let remindAt: String?
+    public let notificationsMuted: Bool?
+    public let dueSourceText: String?
+    public let reminderSummary: ReminderSummaryDTO?
 
     public var isOpen: Bool { state != "completed" && state != "cancelled" }
+    public var isWaiting: Bool { state == "waiting" || state == "blocked" }
+}
+
+public struct ReminderSummaryDTO: Decodable, Sendable, Equatable, Hashable {
+    public let policy: String?
+    public let muted: Bool
+    public let upcomingCount: Int
+    public let nextFireAt: String?
+    public let remindAt: String?
 }
 
 public struct TaskEventDTO: Decodable, Sendable, Equatable, Hashable {
@@ -95,12 +111,40 @@ public struct TaskEventDTO: Decodable, Sendable, Equatable, Hashable {
     public let occurredAt: String
 }
 
-public struct ReminderDTO: Decodable, Sendable, Equatable, Hashable {
+public struct ReminderDTO: Decodable, Sendable, Equatable, Hashable, Identifiable {
     public let id: String
     public let kind: String
     public let fireAt: String
     public let state: String
     public let taskVersion: Int
+    // Gate B2
+    public let taskId: String?
+    public let offsetMinutes: Int?
+    public let escalationStage: Int?
+    public let parentId: String?
+    public let snoozeCount: Int?
+    public let policy: String?
+    public let requestId: String?
+    public let firedAt: String?
+    public let acknowledgedAt: String?
+
+    /// Whether the owner can still act on it (acknowledge/snooze).
+    public var isActionable: Bool { state == "scheduled" || state == "fired" }
+
+    /// Plain-language state. "fired" only means its time passed on the server; it never claims
+    /// the owner saw it, and an unanswered reminder is "Not acknowledged", never "Ignored".
+    public var stateLabel: String {
+        switch state {
+        case "scheduled": "Scheduled"
+        case "fired": "Not acknowledged"
+        case "acknowledged": "Acknowledged"
+        case "snoozed": "Snoozed"
+        case "superseded": "Replaced by a newer plan"
+        case "cancelled": "Cancelled"
+        case "obsolete": "No longer needed"
+        default: state.capitalized
+        }
+    }
 }
 
 public struct ProposalDTO: Decodable, Sendable, Equatable, Hashable {
@@ -112,6 +156,8 @@ public struct ProposalDTO: Decodable, Sendable, Equatable, Hashable {
     public let kind: String?
     public let subject: String?
     public let object: String?
+    public let dueSourceText: String?
+    public let reminderPolicy: String?
 }
 
 public struct MessageDTO: Decodable, Sendable, Identifiable, Equatable, Hashable {
@@ -179,30 +225,66 @@ public struct MeDTO: Decodable, Sendable, Equatable {
 }
 
 public struct NotificationStatusDTO: Decodable, Sendable, Equatable {
+    public struct Local: Decodable, Sendable, Equatable {
+        public let enabledOnServer: Bool
+        public let thisDevice: DeviceNotificationDTO
+    }
+    public struct Remote: Decodable, Sendable, Equatable { public let status: String }
+    public struct Service: Decodable, Sendable, Equatable {
+        public let status: String
+        public let reasons: [String]
+    }
+    public let local: Local?
+    public let remotePush: Remote?
+    public let reminderService: Service?
+    public let coverage: String?
+    public let cloudMonitor: String?
     public let serverPush: String
     public let deliverySink: String
     public let note: String
 }
 
+public struct DeviceNotificationDTO: Decodable, Sendable, Equatable {
+    public let status: String
+    public let permission: String
+    public let lastReceiptAt: String?
+    public let lastAppliedRevision: Int?
+    public let currentRevision: Int
+    public let pendingLocalCount: Int?
+    public let nextLocalFireAt: String?
+    public let lastError: String?
+    public let stale: Bool
+}
+
 // MARK: requests
 
-public struct TaskCreateRequest: Encodable, Sendable {
+public struct TaskCreateRequest: Codable, Sendable, Equatable {
     public var title: String
     public var detail: String?
     public var priority: Int
     public var due: DueDTO
     public var securityDomain: String
+    public var reminderPolicy: String?
+    public var remindAt: String?
 
-    public init(title: String, detail: String? = nil, priority: Int = 2, due: DueDTO = .none, securityDomain: String = "personal") {
+    public init(title: String, detail: String? = nil, priority: Int = 2, due: DueDTO = .none, securityDomain: String = "personal",
+                reminderPolicy: String? = nil, remindAt: String? = nil) {
         self.title = title; self.detail = detail; self.priority = priority; self.due = due; self.securityDomain = securityDomain
+        self.reminderPolicy = reminderPolicy; self.remindAt = remindAt
     }
 }
 
 public struct TaskPatchRequest: Encodable, Sendable {
     public var title: String?
+    public var detail: String?
     public var priority: Int?
     public var due: DueDTO?
-    public init(title: String? = nil, priority: Int? = nil, due: DueDTO? = nil) {
-        self.title = title; self.priority = priority; self.due = due
+    public var securityDomain: String?
+    public var reminderPolicy: String?
+    public var notificationsMuted: Bool?
+    public init(title: String? = nil, detail: String? = nil, priority: Int? = nil, due: DueDTO? = nil,
+                securityDomain: String? = nil, reminderPolicy: String? = nil, notificationsMuted: Bool? = nil) {
+        self.title = title; self.detail = detail; self.priority = priority; self.due = due
+        self.securityDomain = securityDomain; self.reminderPolicy = reminderPolicy; self.notificationsMuted = notificationsMuted
     }
 }

@@ -258,7 +258,11 @@ final class ConversationModel {
 
     func confirm(_ m: MessageDTO, _ app: AppModel) async {
         guard let api = app.api else { return }
-        do { _ = try await api.confirmProposal(messageId: m.id); await reloadQuietly(app) } catch let e as DellaError { actionError = e } catch {}
+        do {
+            let r = try await api.confirmProposal(messageId: m.id)
+            await reloadQuietly(app)
+            await app.reminders.afterProposalConfirmed(messageId: m.id, task: r.task)
+        } catch let e as DellaError { actionError = e } catch {}
     }
 
     func dismiss(_ m: MessageDTO, _ app: AppModel) async {
@@ -510,7 +514,7 @@ struct ChatMessageBubble: View {
                     bubbleText
                 }
                 if let p = message.proposal, !generating {
-                    ActionProposalCard(proposal: p, state: message.proposalState, onConfirm: onConfirm, onDismiss: onDismiss)
+                    ActionProposalCard(proposal: p, state: message.proposalState, messageId: message.id, onConfirm: onConfirm, onDismiss: onDismiss)
                 }
                 if !isUser, let sources = message.sources, !sources.isEmpty, !generating {
                     Text("Sources: " + sources.map(\.label).joined(separator: ", "))

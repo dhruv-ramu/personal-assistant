@@ -20,6 +20,7 @@ from della.domain.dates import NO_DUE, Due, make_date_due, make_datetime_due
 from della.domain.domains import DomainScope
 from della.llm.contracts import MODEL_OUTPUT, DueSpec, MemoryProposal, TaskProposal
 from della.models import Memory, Message
+from della.reminders.service import ReminderConfig, reminder_summary
 
 
 @dataclass(frozen=True)
@@ -47,7 +48,7 @@ def confirm_proposal(
     scope: DomainScope,
     now: datetime,
     message_id: uuid.UUID,
-    date_only_time: str,
+    reminders: ReminderConfig,
 ) -> ToolResult:
     msg = session.get(Message, message_id, with_for_update=True)
     if (
@@ -81,13 +82,21 @@ def confirm_proposal(
             domain=domain,
             source_kind="chat_proposal",
             source_ref=str(msg.id),
-            date_only_time=date_only_time,
+            reminders=reminders,
+            reminder_policy=proposal.reminder_policy,
+            due_source_text=proposal.due_source_text,
         )
         result = ToolResult(
             "ok",
             "create_internal_task",
             [str(task.id)],
-            {"task": task_svc.serialize(task, scope, now, actor.home_timezone)},
+            {
+                "task": {
+                    **task_svc.serialize(task, scope, now, actor.home_timezone),
+                    "reminder_summary": reminder_summary(session, task, now),
+                    "reminders": task_svc.reminders(session, task.id),
+                }
+            },
         )
     elif isinstance(proposal, MemoryProposal):
         mem = Memory(

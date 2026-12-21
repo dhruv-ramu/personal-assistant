@@ -62,7 +62,10 @@ def test_stale_version_conflicts_and_update_is_audited(client, device, factory) 
 
 def test_date_only_due_round_trips_as_date(client: TestClient, device: Paired) -> None:
     t = create_task(
-        client, device, due={"kind": "date", "on": "2027-01-08", "timezone": "America/Los_Angeles"}
+        client,
+        device,
+        due={"kind": "date", "on": "2027-01-08", "timezone": "America/Los_Angeles"},
+        reminder_policy="date_only_morning",
     )
     assert t["due"] == {
         "kind": "date",
@@ -122,6 +125,7 @@ def test_completion_cancels_reminders_and_keeps_history(client, device, factory)
             "at": "2027-01-06T18:00:00-08:00",
             "timezone": "America/Los_Angeles",
         },
+        reminder_policy="at_deadline",
     )
     r = client.post(f"/v1/tasks/{t['id']}/complete", headers={**device.headers, "If-Match": "1"})
     assert r.status_code == 200 and r.json()["data"]["state"] == "completed"
@@ -145,14 +149,19 @@ def test_completion_cancels_reminders_and_keeps_history(client, device, factory)
 
 
 def test_reschedule_supersedes_old_reminder(client, device) -> None:
-    t = create_task(client, device, due={"kind": "date", "on": "2027-01-08"})
+    t = create_task(
+        client,
+        device,
+        due={"kind": "date", "on": "2027-01-08"},
+        reminder_policy="date_only_morning",
+    )
     client.patch(
         f"/v1/tasks/{t['id']}",
         json={"due": {"kind": "date", "on": "2027-01-09"}},
         headers={**device.headers, "If-Match": "1"},
     )
     detail = client.get(f"/v1/tasks/{t['id']}", headers=device.headers).json()["data"]
-    assert [r["state"] for r in detail["reminders"]] == ["cancelled", "scheduled"]
+    assert [r["state"] for r in detail["reminders"]] == ["superseded", "scheduled"]
     assert detail["reminders"][1]["task_version"] == 2
 
 

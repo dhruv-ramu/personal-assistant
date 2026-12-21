@@ -45,6 +45,9 @@ class TaskProposal(_Strict):
     title: str = Field(min_length=1, max_length=1000)
     due: DueSpec
     priority: int = Field(default=2, ge=0, le=4)
+    # Gate B2: optional reminder template and the owner's original words for the deadline.
+    reminder_policy: Literal["none", "minimal", "standard", "high_attention"] | None = None
+    due_source_text: str | None = Field(default=None, max_length=500)
 
 
 class MemoryProposal(_Strict):

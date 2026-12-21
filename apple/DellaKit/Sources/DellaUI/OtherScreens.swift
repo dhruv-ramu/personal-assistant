@@ -56,7 +56,6 @@ extension View {
 final class SettingsViewModel {
     var integrations: LoadState<[IntegrationDTO]> = .idle
     var devices: [DeviceDTO] = []
-    var readiness: NotificationReadiness = .notConfigured
     var ai: AIStatusDTO?
     var usage: AIUsageDTO?
     var error: DellaError?
@@ -67,11 +66,9 @@ final class SettingsViewModel {
         do {
             async let i = api.integrations()
             async let d = api.devices()
-            async let n = api.notificationStatus()
-            let (ints, devs, notif) = try await (i, d, n)
+            let (ints, devs) = try await (i, d)
             integrations = .loaded(ints)
             devices = devs
-            readiness = await app.notifications.readiness(serverPushConfigured: notif.serverPush == "configured")
             ai = try? await api.aiStatus()
             usage = try? await api.aiUsage()
         } catch let e as DellaError { app.report(e); integrations = .failed(e) } catch { integrations = .failed(.decoding) }
@@ -98,6 +95,16 @@ struct SettingsView: View {
                 Section("Device") {
                     LabeledContent(DeviceInfo.name, value: app.phase == .paired ? "Paired" : "Unpaired")
                     LabeledContent("Server", value: app.isDemo ? "Demo (none)" : app.serverURL.host() ?? "")
+                }
+                Section {
+                    NavigationLink {
+                        NotificationSettingsView()
+                    } label: {
+                        LabeledContent("Notifications", value: app.reminders.permission.label)
+                    }
+                    .accessibilityIdentifier("settings.notifications")
+                } header: { Text("Reminders") } footer: {
+                    Text(app.reminders.statusLine)
                 }
                 Section {
                     switch model.integrations {
@@ -129,12 +136,6 @@ struct SettingsView: View {
                     }
                 } header: { Text("AI status") } footer: {
                     Text(model.usage?.note ?? "AI keys live only on your server; this app never sees them.")
-                }
-                Section {
-                    LabeledContent("Device permission", value: model.readiness.label)
-                    Button("Test local notification") { later = .notifications }
-                } header: { Text("Notifications") } footer: {
-                    Text("Reminders are recorded on the server; no notification reaches this phone until Gate B.")
                 }
                 Section("Privacy") {
                     NavigationLink("Device sessions") { sessions }

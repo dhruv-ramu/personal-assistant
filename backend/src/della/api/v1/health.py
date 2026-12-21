@@ -12,6 +12,7 @@ from della.core.security import constant_time_equals
 from della.db import transaction
 from della.jobs import heartbeat, queue
 from della.migrations_info import head_revision
+from della.reminders.schedule import reminder_service_status
 
 router = APIRouter(tags=["health"])
 
@@ -63,11 +64,19 @@ def worker(
         beats = heartbeat.status(s, now, ctx.settings.heartbeat_stale_seconds)
         counts = queue.counts(s)
         late = queue.overdue_ready(s, now)
+        reminders = reminder_service_status(s, now, ctx.settings)
     healthy = all(b["status"] == "ok" for b in beats.values()) and late == 0
+    healthy = healthy and reminders["status"] == "ready"
     body = {
         "status": "ok" if healthy else "degraded",
         "components": beats,
         "jobs": counts,
         "jobs_late_over_60s": late,
+        # Reminder-relevant view: scheduler and worker are judged separately; an HTTP 200 from
+        # /health/live never implies reminders are being processed.
+        "reminders": {
+            **{k: v for k, v in reminders.items() if k != "jobs"},
+            "remote_push": "not_configured" if not ctx.settings.apns_enabled else "not_implemented",
+        },
     }
     return JSONResponse(body, status_code=200 if healthy else 503)

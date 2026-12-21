@@ -234,3 +234,22 @@ def overdue_ready(session: Session, now: datetime, grace_seconds: int = 60) -> i
         )
         or 0
     )
+
+
+def oldest_ready_age_seconds(session: Session, now: datetime) -> float | None:
+    """Age of the oldest job that is due to run but not yet leased (queue lag)."""
+    oldest = session.scalar(
+        select(func.min(Job.run_at)).where(Job.state.in_(("pending", "retry")), Job.run_at <= now)
+    )
+    return None if oldest is None else round((now - oldest).total_seconds(), 1)
+
+
+def expired_leases(session: Session, now: datetime) -> int:
+    return int(
+        session.scalar(
+            select(func.count())
+            .select_from(Job)
+            .where(Job.state == "leased", Job.lease_expires_at < now)
+        )
+        or 0
+    )

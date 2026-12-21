@@ -61,4 +61,38 @@ public enum DellaDates {
         guard let d = parseInstant(s) else { return "" }
         return d.formatted(.relative(presentation: .named, unitsStyle: .abbreviated))
     }
+
+    /// Unambiguous confirmation label: full date, time and the deadline's own zone abbreviation.
+    /// "Wed, Jan 13, 2027 · 4:00 PM PST" or "Fri, Jan 8, 2027 (date only)".
+    public static func fullDueLabel(_ due: DueDTO, homeTimeZone: TimeZone = .current, locale: Locale = Locale(identifier: "en_US")) -> String? {
+        let tz = due.timezone.flatMap(TimeZone.init(identifier:)) ?? homeTimeZone
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = tz
+        let dayStyle = Date.FormatStyle(date: .abbreviated, time: .omitted, locale: locale, calendar: cal, timeZone: tz).weekday(.abbreviated)
+        switch due.kind {
+        case .none:
+            return nil
+        case .date:
+            guard let on = due.on, let c = parseDay(on),
+                  let noon = cal.date(from: DateComponents(year: c.year, month: c.month, day: c.day, hour: 12)) else { return nil }
+            return "\(noon.formatted(dayStyle)) (date only)"
+        case .datetime:
+            guard let at = due.at, let d = parseInstant(at) else { return nil }
+            let time = d.formatted(Date.FormatStyle(date: .omitted, time: .shortened, locale: locale, calendar: cal, timeZone: tz))
+            return "\(d.formatted(dayStyle)) · \(time) \(tz.abbreviation(for: d) ?? tz.identifier)"
+        }
+    }
+
+    /// A reminder instant in the owner's home zone, short form: "Jan 12, 4:00 PM".
+    public static func reminderLabel(_ s: String, in tz: TimeZone, locale: Locale = .current) -> String {
+        guard let d = parseInstant(s) else { return s }
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = tz
+        let day = d.formatted(Date.FormatStyle(locale: locale, calendar: cal, timeZone: tz).month(.abbreviated).day())
+        let time = d.formatted(Date.FormatStyle(date: .omitted, time: .shortened, locale: locale, calendar: cal, timeZone: tz))
+        return "\(day), \(time)"
+    }
+
+    /// ISO-8601 with offset for the API.
+    public static func iso(_ d: Date) -> String { d.formatted(Date.ISO8601FormatStyle()) }
 }

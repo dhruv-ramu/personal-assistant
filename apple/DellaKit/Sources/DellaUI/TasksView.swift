@@ -3,67 +3,88 @@ import SwiftUI
 
 @MainActor @Observable
 final class TasksViewModel {
-    enum Filter: String, CaseIterable, Identifiable { case today = "Today", upcoming = "Upcoming", all = "All"; var id: Self { self } }
-    var filter: Filter = .today
+    enum Filter: String, CaseIterable, Identifiable {
+        case all = "All", today = "Today", upcoming = "Upcoming", waiting = "Waiting"
+        var id: Self { self }
+        var view: String {
+            switch self { case .all: "open"; case .today: "today"; case .upcoming: "upcoming"; case .waiting: "waiting" }
+        }
+    }
+    var filter: Filter = .all
+    var search = ""
     var state: LoadState<[TaskDTO]> = .idle
-    var actionError: DellaError?
     var showEditor = false
 
     func load(_ app: AppModel) async {
         guard let api = app.api else { return }
         if state.value == nil { state = .loading }
         do {
-            let view = switch filter { case .today: "today"; case .upcoming: "upcoming"; case .all: "all" }
-            state = .loaded(try await api.tasks(view: view))
+            state = .loaded(try await api.tasks(view: filter.view))
             app.markOnline()
         } catch let e as DellaError {
             app.report(e)
-            state = .failed(e)
+            if state.value == nil || e != .offline { state = .failed(e) }
         } catch { state = .failed(.decoding) }
     }
 
+    func visible(_ tasks: [TaskDTO]) -> [TaskDTO] {
+        let q = search.trimmingCharacters(in: .whitespaces).lowercased()
+        return q.isEmpty ? tasks : tasks.filter { $0.title.lowercased().contains(q) || ($0.detail ?? "").lowercased().contains(q) }
+    }
+
+    /// Grouped by priority label, highest first (matches the wireframe).
+    func grouped(_ tasks: [TaskDTO]) -> [(String, [TaskDTO])] {
+        let groups = Dictionary(grouping: visible(tasks)) { $0.priority }
+        return groups.keys.sorted(by: >).map { (PriorityLabel.name($0).uppercased(), groups[$0] ?? []) }
+    }
+
     func toggle(_ t: TaskDTO, _ app: AppModel) async {
-        guard let api = app.api else { return }
-        do {
-            if t.isOpen { _ = try await api.completeTask(id: t.id, version: t.version) }
-            else { _ = try await api.reopenTask(id: t.id, version: t.version, reason: "Reopened from task list") }
-            await load(app)
-        } catch let e as DellaError {
-            actionError = e
-            app.report(e)
-            if case .conflict = e { await load(app) }
-        } catch { actionError = .decoding }
+        if t.isOpen {
+            _ = await app.reminders.complete(t)
+        } else if let api = app.api {
+            do { _ = try await api.reopenTask(id: t.id, version: t.version, reason: "Reopened from task list") } catch let e as DellaError {
+                app.reminders.banner = e.userMessage
+            } catch {}
+            await app.reminders.sync(reason: "task_reopened")
+        }
+        await load(app)
     }
 }
 
 struct TasksView: View {
     @Environment(AppModel.self) private var app
     @State private var model = TasksViewModel()
+    @Binding var path: NavigationPath
+
+    init(path: Binding<NavigationPath> = .constant(NavigationPath())) { _path = path }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             VStack(spacing: 0) {
                 Picker("Filter", selection: $model.filter) {
                     ForEach(TasksViewModel.Filter.allCases) { Text($0.rawValue).tag($0) }
                 }
                 .pickerStyle(.segmented)
                 .padding([.horizontal, .top])
-                if let e = model.actionError {
-                    ErrorBanner(e.userMessage).padding(.horizontal).onTapGesture { model.actionError = nil }
+                if app.reminders.hasPendingSync {
+                    Label("\(app.reminders.pendingActions.count) change(s) pending sync", systemImage: "arrow.triangle.2.circlepath")
+                        .font(.footnote).foregroundStyle(Theme.warning).padding(.top, Theme.Space.s)
                 }
                 content
             }
             .navigationTitle("Tasks")
+            .searchable(text: $model.search, prompt: "Search tasks")
             .navigationDestination(for: TaskDTO.self) { TaskDetailView(taskId: $0.id) }
+            .navigationDestination(for: String.self) { TaskDetailView(taskId: $0) }
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Button { model.showEditor = true } label: { Image(systemName: "plus") }
                         .accessibilityLabel("Add task")
                 }
             }
-            .sheet(isPresented: $model.showEditor, onDismiss: { Task { await model.load(app) } }) { TaskEditorView() }
-            .task(id: model.filter) { await model.load(app) }
-            .refreshable { await model.load(app) }
+            .sheet(isPresented: $model.showEditor, onDismiss: { Task { await model.load(app) } }) { TaskEditorView(existing: nil) }
+            .task(id: "\(model.filter.rawValue)-\(app.reminders.changeToken)") { await model.load(app) }
+            .refreshable { await app.reminders.sync(reason: "pull"); await model.load(app) }
         }
     }
 
@@ -75,27 +96,74 @@ struct TasksView: View {
         case .failed(let e):
             ErrorBanner(e.userMessage) { Task { await model.load(app) } }.padding()
             Spacer()
-        case .loaded(let tasks) where tasks.isEmpty:
+        case .loaded(let tasks) where model.visible(tasks).isEmpty:
             EmptyState("Nothing here", message: emptyMessage, systemImage: "checklist",
-                       actionTitle: "Add task") { model.showEditor = true }
+                       actionTitle: "Add a task") { model.showEditor = true }
         case .loaded(let tasks):
-            List(tasks) { t in
-                NavigationLink(value: t) {
-                    PriorityTaskCard(task: t, homeTimeZone: app.homeTimeZone) { Task { await model.toggle(t, app) } }
+            List {
+                ForEach(model.grouped(tasks), id: \.0) { group in
+                    Section(group.0) {
+                        ForEach(group.1) { t in
+                            NavigationLink(value: t) {
+                                VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                                    PriorityTaskCard(task: t, homeTimeZone: app.homeTimeZone) { Task { await model.toggle(t, app) } }
+                                    ReminderSummaryLine(task: t, homeTimeZone: app.homeTimeZone)
+                                }
+                            }
+                        }
+                    }
                 }
+                Button { model.showEditor = true } label: { Label("Add a task", systemImage: "plus") }
+                    .frame(minHeight: Theme.minTapTarget)
             }
             .listStyle(.plain)
         }
     }
 
     private var emptyMessage: String {
+        if !model.search.isEmpty { return "No tasks match “\(model.search)”." }
         switch model.filter {
-        case .today: "No tasks due today."
-        case .upcoming: "No upcoming deadlines."
-        case .all: "No tasks yet. Add one, or ask Della in Chat."
+        case .today: return "No tasks due today."
+        case .upcoming: return "No upcoming deadlines."
+        case .waiting: return "Nothing waiting or blocked."
+        case .all: return "No open tasks. Add one, or ask Della in Chat."
         }
     }
 }
+
+/// "Standard reminders · 2 upcoming" / "No timed reminder".
+struct ReminderSummaryLine: View {
+    let task: TaskDTO
+    let homeTimeZone: TimeZone
+    var body: some View {
+        if let s = task.reminderSummary, task.isOpen {
+            Text(text(s)).font(.caption).foregroundStyle(.secondary)
+        }
+    }
+    private func text(_ s: ReminderSummaryDTO) -> String {
+        if s.muted { return "Reminders muted" }
+        if s.upcomingCount == 0 { return "No timed reminder" }
+        let next = s.nextFireAt.map { " · next \(DellaDates.reminderLabel($0, in: homeTimeZone))" } ?? ""
+        return "\(PolicyName.label(s.policy)) · \(s.upcomingCount) upcoming\(next)"
+    }
+}
+
+enum PolicyName {
+    static func label(_ slug: String?) -> String {
+        switch slug {
+        case nil: "Default reminders"
+        case "minimal": "Minimal reminders"
+        case "standard": "Standard reminders"
+        case "high_attention": "High-attention reminders"
+        case "at_deadline": "Reminder at deadline"
+        case "date_only_morning": "Morning reminder"
+        case "none", "date_only_none": "No reminders"
+        case let s?: s
+        }
+    }
+}
+
+// MARK: - Task detail
 
 struct TaskDetailView: View {
     @Environment(AppModel.self) private var app
@@ -103,18 +171,33 @@ struct TaskDetailView: View {
     @State private var state: LoadState<TaskDTO> = .idle
     @State private var error: DellaError?
     @State private var busy = false
+    @State private var editing = false
+    @State private var later: LaterFeature?
 
     var body: some View {
         Group {
             switch state {
             case .idle, .loading: LoadingSkeleton(rows: 5).padding()
+            case .failed(.notFound):
+                // Deleted, or outside this device's domains: neutral, no existence oracle.
+                EmptyState("Task no longer available", message: "It may have been deleted or isn't available on this device.",
+                           systemImage: "questionmark.folder")
             case .failed(let e): ErrorBanner(e.userMessage) { Task { await load() } }.padding()
             case .loaded(let t): detail(t)
             }
         }
         .navigationTitle("Task")
         .inlineNavigationTitle()
-        .task { await load() }
+        .toolbar {
+            if case .loaded(let t) = state, t.isOpen {
+                ToolbarItem(placement: .primaryAction) { Button("Edit") { editing = true } }
+            }
+        }
+        .sheet(isPresented: $editing, onDismiss: { Task { await load() } }) {
+            if case .loaded(let t) = state { TaskEditorView(existing: t) }
+        }
+        .sheet(item: $later) { f in FeatureLaterSheet(feature: f.id, gate: f.gate, detail: f.detail) }
+        .task(id: app.reminders.changeToken) { await load() }
     }
 
     private func detail(_ t: TaskDTO) -> some View {
@@ -126,23 +209,22 @@ struct TaskDetailView: View {
             Section("Status") {
                 LabeledContent("State", value: t.state.capitalized)
                 LabeledContent("Priority", value: PriorityLabel.name(t.priority))
-                LabeledContent("Due", value: DellaDates.dueLabel(t.due, homeTimeZone: app.homeTimeZone) ?? "No due date")
+                LabeledContent("Due", value: DellaDates.fullDueLabel(t.due, homeTimeZone: app.homeTimeZone) ?? "No due date")
+                if let tz = t.due.timezone, t.due.kind != .none { LabeledContent("Deadline time zone", value: tz) }
                 if t.due.kind == .date { Text("Date-only deadline: no time of day was given.").font(.caption).foregroundStyle(.secondary) }
+                if let src = t.dueSourceText { LabeledContent("You said", value: "“\(src)”") }
                 if t.isOverdue { Label("Overdue", systemImage: "exclamationmark.circle").foregroundStyle(Theme.danger) }
+                if let c = t.completedAt { LabeledContent("Completed", value: DellaDates.relative(c)) }
                 if let d = t.domain { LabeledContent("Domain", value: d.capitalized) }
+                LabeledContent("Version", value: String(t.version))
+            }
+            remindersSection(t)
+            Section("Repeat") {
+                Button("Repeating tasks — coming later") { later = .recurrence }
             }
             Section("Origin") {
                 LabeledContent("Source", value: sourceLabel(t.source.kind))
                 LabeledContent("Created", value: DellaDates.relative(t.createdAt))
-            }
-            if let r = t.reminders, !r.isEmpty {
-                Section {
-                    ForEach(r, id: \.id) { rem in
-                        LabeledContent(rem.kind.capitalized, value: "\(rem.state) · \(DellaDates.instantLabel(rem.fireAt, in: app.homeTimeZone))")
-                    }
-                } header: { Text("Reminders") } footer: {
-                    Text("Gate A records reminders on the server only. Phone notifications arrive in Gate B.")
-                }
             }
             if let h = t.history, !h.isEmpty {
                 Section("History") {
@@ -154,9 +236,56 @@ struct TaskDetailView: View {
             if let error { Section { ErrorBanner(error.userMessage) } }
             Section {
                 Button(t.isOpen ? "Mark complete" : "Reopen") { Task { await toggle(t) } }
-                    .disabled(busy)
+                    .disabled(busy || app.isDemo)
                     .frame(minHeight: Theme.minTapTarget)
+                    .accessibilityIdentifier("task.toggle")
+            } footer: {
+                if t.isOpen { Text("Completing a task cancels its future reminders.") }
             }
+        }
+    }
+
+    @ViewBuilder private func remindersSection(_ t: TaskDTO) -> some View {
+        let rems = (t.reminders ?? []).filter { !["superseded", "cancelled", "obsolete"].contains($0.state) }
+        Section {
+            if !t.isOpen {
+                Text("Completed: no future alerts.").foregroundStyle(.secondary)
+            } else if t.notificationsMuted == true {
+                Text("Reminders muted for this task.").foregroundStyle(.secondary)
+            } else if rems.isEmpty {
+                Text("No timed reminder scheduled.").foregroundStyle(.secondary)
+            }
+            ForEach(rems) { r in
+                VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                    LabeledContent(kindLabel(r), value: DellaDates.reminderLabel(r.fireAt, in: app.homeTimeZone))
+                    Text(r.stateLabel).font(.caption).foregroundStyle(r.state == "fired" ? Theme.warning : .secondary)
+                    if r.isActionable, t.isOpen {
+                        HStack {
+                            Button("Acknowledge") {
+                                Task { await app.reminders.acknowledge(reminderId: r.id, taskId: t.id, taskVersion: t.version); await load() }
+                            }
+                            Button("Snooze reminder 15m") {
+                                Task { await app.reminders.snooze(reminderId: r.id, taskId: t.id, taskVersion: t.version); await load() }
+                            }
+                        }
+                        .buttonStyle(.bordered).font(.caption)
+                        .disabled(app.isDemo)
+                    }
+                }
+            }
+        } header: { Text("Reminders · \(PolicyName.label(t.reminderPolicy))") } footer: {
+            Text("Snoozing moves one reminder, not the due date. Acknowledging means you noticed it; it doesn't complete the task.")
+        }
+    }
+
+    private func kindLabel(_ r: ReminderDTO) -> String {
+        switch r.kind {
+        case "deadline_offset": r.offsetMinutes.map { ReminderPolicyDTO.offsetLabel($0).capitalizedFirst } ?? "Reminder"
+        case "escalation": "Follow-up"
+        case "snooze": "Snoozed reminder"
+        case "manual": "Reminder"
+        case "date_only": "Morning of the due date"
+        default: "At the deadline"
         }
     }
 
@@ -175,85 +304,244 @@ struct TaskDetailView: View {
     }
 
     private func toggle(_ t: TaskDTO) async {
-        guard let api = app.api else { return }
         busy = true
         defer { busy = false }
-        do {
-            if t.isOpen { _ = try await api.completeTask(id: t.id, version: t.version) }
-            else { _ = try await api.reopenTask(id: t.id, version: t.version, reason: "Reopened from detail") }
-            error = nil
-        } catch let e as DellaError { error = e } catch { self.error = .decoding }
+        if t.isOpen {
+            _ = await app.reminders.complete(t)
+        } else if let api = app.api {
+            do { _ = try await api.reopenTask(id: t.id, version: t.version, reason: "Reopened from detail"); error = nil } catch let e as DellaError { error = e } catch { self.error = .decoding }
+            await app.reminders.sync(reason: "task_reopened")
+        }
         await load()
     }
+}
+
+extension String {
+    var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
+}
+
+// MARK: - Create / edit
+
+@MainActor @Observable
+final class TaskEditorModel {
+    enum DueMode: Int { case none = 0, dateOnly = 1, dateTime = 2 }
+    var title = ""
+    var detail = ""
+    var priority = 2
+    var dueMode: DueMode = .dateTime
+    var dueDate = Date.now.addingTimeInterval(86_400)
+    var timezone = TimeZone.current.identifier
+    var domain = "personal"
+    var policy = "default"
+    var policies: [ReminderPolicyDTO] = []
+    var preview: ReminderPreviewDTO?
+    var previewError: String?
+    var error: DellaError?
+    var saving = false
+    // One key per editor session, so a retry after a lost response can't create a duplicate.
+    let clientId = UUID()
+
+    func populate(from t: TaskDTO?, homeTZ: String) {
+        timezone = homeTZ
+        guard let t else { return }
+        title = t.title; detail = t.detail ?? ""; priority = t.priority; domain = t.domain ?? "personal"
+        policy = t.reminderPolicy ?? "default"
+        switch t.due.kind {
+        case .none: dueMode = .none
+        case .date:
+            dueMode = .dateOnly
+            timezone = t.due.timezone ?? homeTZ
+            if let on = t.due.on, let c = DellaDates.parseDay(on) {
+                var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: timezone) ?? .current
+                dueDate = cal.date(from: DateComponents(year: c.year, month: c.month, day: c.day, hour: 12)) ?? dueDate
+            }
+        case .datetime:
+            dueMode = .dateTime
+            timezone = t.due.timezone ?? homeTZ
+            dueDate = t.due.at.flatMap(DellaDates.parseInstant) ?? dueDate
+        }
+    }
+
+    /// The date pickers show wall-clock values in the *chosen* zone, not the phone's zone.
+    var zone: TimeZone { TimeZone(identifier: timezone) ?? .current }
+
+    var due: DueDTO {
+        switch dueMode {
+        case .dateOnly:
+            var cal = Calendar(identifier: .gregorian); cal.timeZone = zone
+            let c = cal.dateComponents([.year, .month, .day], from: dueDate)
+            return DueDTO(kind: .date, on: String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0), timezone: timezone)
+        case .dateTime:
+            return DueDTO(kind: .datetime, at: dueDate.formatted(Date.ISO8601FormatStyle(timeZone: zone)), timezone: timezone)
+        case .none:
+            return .none
+        }
+    }
+
+    var policySlug: String? { policy == "default" ? nil : policy }
+    var applicablePolicies: [ReminderPolicyDTO] {
+        policies.filter { dueMode == .dateOnly ? $0.appliesTo == "date_only" : $0.appliesTo == "timed" }
+    }
+
+    func loadPolicies(_ app: AppModel) async {
+        policies = (try? await app.api?.reminderPolicies()) ?? []
+    }
+
+    func refreshPreview(_ app: AppModel) async {
+        guard let api = app.api else { return }
+        do {
+            preview = try await api.previewReminders(ReminderPreviewRequest(due: due, priority: priority, reminderPolicy: policySlug))
+            previewError = nil
+        } catch let e as DellaError {
+            preview = nil
+            // Invalid zone / nonexistent DST time surface here, before saving.
+            previewError = e == .offline ? "Reminder times will be calculated when online." : e.userMessage
+        } catch { preview = nil }
+    }
+
+    var request: TaskCreateRequest {
+        TaskCreateRequest(title: title.trimmingCharacters(in: .whitespaces), detail: detail.isEmpty ? nil : detail,
+                          priority: priority, due: due, securityDomain: domain, reminderPolicy: policySlug)
+    }
+
+    var canSave: Bool { !saving && !title.trimmingCharacters(in: .whitespaces).isEmpty && (previewError == nil || previewError?.hasPrefix("Reminder times will") == true) }
 }
 
 struct TaskEditorView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
-    @State private var title = ""
-    @State private var priority = 2
-    @State private var dueMode = 0  // 0 none, 1 date only, 2 date and time
-    @State private var dueDate = Date.now.addingTimeInterval(86_400)
-    @State private var domain = "personal"
-    @State private var error: DellaError?
-    @State private var saving = false
-    // One key per editor session, so a retry after a lost response can't create a duplicate.
-    @State private var idempotencyKey = "ios:\(UUID().uuidString.lowercased())"
+    let existing: TaskDTO?
+    @State private var model = TaskEditorModel()
+
+    private static let zones = ["America/Los_Angeles", "Asia/Kolkata", "America/New_York", "Europe/London", "UTC"]
 
     var body: some View {
         NavigationStack {
             Form {
-                TextField("Title", text: $title)
-                Picker("Priority", selection: $priority) {
-                    ForEach((0...4).reversed(), id: \.self) { Text(PriorityLabel.name($0)).tag($0) }
+                Section {
+                    TextField("What needs to get done?", text: $model.title)
+                        .accessibilityIdentifier("editor.title")
+                    TextField("Notes (optional)", text: $model.detail, axis: .vertical)
                 }
-                Picker("Due", selection: $dueMode) {
-                    Text("None").tag(0); Text("Date").tag(1); Text("Date & time").tag(2)
+                Section("Due") {
+                    Picker("Due", selection: $model.dueMode) {
+                        Text("Date & time").tag(TaskEditorModel.DueMode.dateTime)
+                        Text("Date only").tag(TaskEditorModel.DueMode.dateOnly)
+                        Text("None").tag(TaskEditorModel.DueMode.none)
+                    }
+                    .pickerStyle(.segmented)
+                    if model.dueMode == .dateOnly {
+                        DatePicker("Date", selection: $model.dueDate, displayedComponents: .date)
+                            .environment(\.timeZone, model.zone)
+                    }
+                    if model.dueMode == .dateTime {
+                        DatePicker("When", selection: $model.dueDate)
+                            .environment(\.timeZone, model.zone)
+                    }
+                    if model.dueMode != .none {
+                        Picker("Time zone", selection: $model.timezone) {
+                            ForEach(zoneChoices, id: \.self) { Text($0).tag($0) }
+                        }
+                    }
                 }
-                if dueMode == 1 { DatePicker("Date", selection: $dueDate, displayedComponents: .date) }
-                if dueMode == 2 { DatePicker("When", selection: $dueDate) }
-                Picker("Domain", selection: $domain) {
-                    ForEach(app.me?.domains ?? [MeDTO.Domain(slug: "personal", label: "Personal")], id: \.slug) { Text($0.label).tag($0.slug) }
+                Section {
+                    Picker("Priority", selection: $model.priority) {
+                        ForEach((0...4).reversed(), id: \.self) { Text(PriorityLabel.name($0)).tag($0) }
+                    }
+                    Picker("Category", selection: $model.domain) {
+                        ForEach(app.me?.domains ?? [MeDTO.Domain(slug: "personal", label: "Personal")], id: \.slug) { Text($0.label).tag($0.slug) }
+                    }
                 }
-                if let error { Section { ErrorBanner(error.userMessage) } }
+                if model.dueMode != .none {
+                    Section {
+                        Picker("Reminders", selection: $model.policy) {
+                            Text("Default").tag("default")
+                            ForEach(model.applicablePolicies) { Text($0.name).tag($0.slug) }
+                        }
+                        reminderPreview
+                    } header: { Text("Reminders") } footer: {
+                        Text("These are the exact times Della will schedule. Times already in the past are skipped, never sent all at once.")
+                    }
+                }
+                if let e = model.error { Section { ErrorBanner(e.userMessage) { Task { await save() } } } }
             }
-            .navigationTitle("New task")
+            .navigationTitle(existing == nil ? "New task" : "Edit task")
             .inlineNavigationTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") { Task { await save() } }
-                        .disabled(saving || title.trimmingCharacters(in: .whitespaces).isEmpty)
+                        .disabled(!model.canSave)
+                        .accessibilityIdentifier("editor.save")
                 }
+            }
+            .task {
+                model.populate(from: existing, homeTZ: app.me?.homeTimezone ?? TimeZone.current.identifier)
+                await model.loadPolicies(app)
+            }
+            .task(id: previewKey) {
+                try? await Task.sleep(for: .milliseconds(300))  // debounce typing/scrolling
+                await model.refreshPreview(app)
             }
         }
     }
 
-    private var due: DueDTO {
-        let tz = TimeZone.current
-        switch dueMode {
-        case 1:
-            var cal = Calendar(identifier: .gregorian); cal.timeZone = tz
-            let c = cal.dateComponents([.year, .month, .day], from: dueDate)
-            let on = String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
-            return DueDTO(kind: .date, on: on, timezone: tz.identifier)
-        case 2:
-            let at = dueDate.formatted(Date.ISO8601FormatStyle(timeZone: tz))
-            return DueDTO(kind: .datetime, at: at, timezone: tz.identifier)
-        default:
-            return .none
+    private var zoneChoices: [String] {
+        var z = Self.zones
+        for extra in [app.me?.homeTimezone, TimeZone.current.identifier, model.timezone].compactMap({ $0 }) where !z.contains(extra) {
+            z.insert(extra, at: 0)
+        }
+        return z
+    }
+
+    private var previewKey: String { "\(model.dueMode.rawValue)|\(model.dueDate.timeIntervalSince1970)|\(model.timezone)|\(model.policy)|\(model.priority)" }
+
+    @ViewBuilder private var reminderPreview: some View {
+        if let msg = model.previewError {
+            Text(msg).font(.footnote).foregroundStyle(Theme.warning)
+        } else if let p = model.preview {
+            if p.reminders.isEmpty {
+                Text("No timed reminder scheduled").font(.footnote).foregroundStyle(.secondary)
+            } else {
+                Text(p.reminders.map { DellaDates.reminderLabel($0.fireAt, in: app.homeTimeZone) + ($0.escalationStage > 0 ? " (follow-up)" : "") }
+                    .joined(separator: " · "))
+                    .font(.footnote)
+                    .accessibilityIdentifier("editor.preview")
+            }
+            if !p.skipped.isEmpty {
+                Text("\(p.skipped.count) earlier reminder(s) skipped (already past or in quiet hours).")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        } else {
+            ProgressView().accessibilityLabel("Calculating reminder times")
         }
     }
 
     private func save() async {
         guard let api = app.api else { return }
-        saving = true
-        defer { saving = false }
+        model.saving = true
+        defer { model.saving = false }
         do {
-            _ = try await api.createTask(TaskCreateRequest(title: title, priority: priority, due: due, securityDomain: domain),
-                                         idempotencyKey: idempotencyKey)
+            if let t = existing {
+                let r = model.request
+                _ = try await api.updateTask(id: t.id, version: t.version,
+                                             TaskPatchRequest(title: r.title, detail: r.detail, priority: r.priority, due: r.due,
+                                                              securityDomain: r.securityDomain, reminderPolicy: r.reminderPolicy ?? t.reminderPolicy))
+                // If-Match makes a retried edit safe: a replay after success is a visible conflict.
+            } else {
+                _ = try await api.createTask(model.request, idempotencyKey: "ios:\(model.clientId.uuidString.lowercased())")
+            }
+            await app.reminders.sync(reason: "task_saved")
             dismiss()
-        } catch let e as DellaError { error = e; app.report(e) } catch { self.error = .decoding }
+        } catch DellaError.offline where existing == nil {
+            // Keep the text, store the request on this phone, and say it isn't on the server yet.
+            await app.reminders.queueCreate(model.request, id: model.clientId)
+            app.report(DellaError.offline)
+            dismiss()
+        } catch let e as DellaError {
+            model.error = e  // entered text is preserved; Retry is offered
+            app.report(e)
+        } catch { model.error = .decoding }
     }
 }
 

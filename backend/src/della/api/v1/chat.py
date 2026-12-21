@@ -17,6 +17,7 @@ from della.domain import chat as chat_svc
 from della.domain import messages as svc
 from della.llm import tools
 from della.models import Conversation, Message
+from della.reminders.service import ReminderConfig
 
 router = APIRouter(prefix="/v1/chat", tags=["chat"])
 
@@ -101,7 +102,7 @@ def confirm(message_id: uuid.UUID, p: Auth, ctx: Ctx, idempotency_key: IdemKey =
             scope=p.scope,
             now=ctx.clock.now(),
             message_id=message_id,
-            date_only_time=ctx.settings.date_only_reminder_time,
+            reminders=ReminderConfig.from_settings(ctx.settings),
         )
         return 200, {
             "status": r.status,

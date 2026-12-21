@@ -26,6 +26,7 @@ struct MainTabs: View {
     @Environment(AppModel.self) private var app
     @State private var tab: AppTab = .today
     @State private var showSettings = false
+    @State private var tasksPath = NavigationPath()
 
     var body: some View {
         VStack(spacing: 0) {
@@ -35,18 +36,48 @@ struct MainTabs: View {
                     .font(.caption.bold()).frame(maxWidth: .infinity).padding(Theme.Space.xs)
                     .background(Theme.accent.opacity(0.15))
             }
+            if let message = app.reminders.banner {
+                ReminderBanner(message: message) { app.reminders.banner = nil }
+            }
             TabView(selection: $tab) {
                 Tab("Today", systemImage: "sun.max", value: .today) {
                     TodayView(openTasks: { tab = .tasks }, openSettings: { showSettings = true })
                 }
                 Tab("Chat", systemImage: "bubble.left.and.bubble.right", value: .chat) { ConversationListView() }
-                Tab("Tasks", systemImage: "checklist", value: .tasks) { TasksView() }
+                Tab("Tasks", systemImage: "checklist", value: .tasks) { TasksView(path: $tasksPath) }
                 Tab("Memory", systemImage: "brain", value: .memory) { MemoryView() }
                 Tab("People", systemImage: "person.2", value: .people) { PeopleView() }
             }
             .tint(Theme.accent)
         }
         .sheet(isPresented: $showSettings) { SettingsView() }
+        // Notification tap / "Open Task": route to Task Detail (auth is already required to be here).
+        .onChange(of: app.reminders.deepLinkTaskId, initial: true) { _, id in
+            guard let id else { return }
+            showSettings = false
+            tab = .tasks
+            tasksPath = NavigationPath([id])
+            app.reminders.deepLinkTaskId = nil
+        }
+    }
+}
+
+/// Dismissible in-app message for reminder events and offline/pending-sync states.
+struct ReminderBanner: View {
+    let message: String
+    let dismiss: () -> Void
+    var body: some View {
+        HStack(alignment: .top) {
+            Image(systemName: "bell").accessibilityHidden(true)
+            Text(message).font(.footnote).frame(maxWidth: .infinity, alignment: .leading)
+            Button(action: dismiss) { Image(systemName: "xmark") }
+                .accessibilityLabel("Dismiss")
+                .frame(minWidth: Theme.minTapTarget, minHeight: Theme.minTapTarget)
+        }
+        .padding(.horizontal, Theme.Space.m)
+        .background(Theme.accent.opacity(0.12))
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("reminder.banner")
     }
 }
 

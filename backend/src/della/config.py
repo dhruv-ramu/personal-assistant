@@ -65,7 +65,23 @@ class Settings(BaseSettings):
     max_text_mb: int = 2
     max_attachments_per_turn: int = 4
 
+    # ---- Reminders and notifications (Gate B2). Local iPhone notifications need no paid
+    # Apple account. APNs is not implemented in this build: enabling it reports not_configured.
+    notifications_local_enabled: bool = True
     apns_enabled: bool = False
+    # Test/dev-only internal sink that records "accepted_by_mock_sink"; never a device alert.
+    notification_sink: Literal["none", "mock"] = "none"
+    reminder_schedule_horizon_days: int = Field(default=21, ge=1, le=60)
+    reminder_max_local_pending: int = Field(default=48, ge=1, le=64)
+    reminder_high_priority_reserve: int = Field(default=8, ge=0, le=32)
+    reminder_max_per_task_per_day: int = Field(default=6, ge=1, le=24)
+    reminder_max_per_owner_per_day: int = Field(default=40, ge=1, le=200)
+    reminder_max_snooze_minutes: int = Field(default=24 * 60, ge=5, le=7 * 24 * 60)
+    reminder_max_snoozes: int = Field(default=12, ge=1, le=100)
+    # A device that hasn't confirmed its local schedule for this long is reported as stale.
+    device_sync_stale_seconds: int = Field(default=24 * 3600, ge=300)
+    # Ready jobs older than this make the reminder service "degraded".
+    reminder_queue_lag_seconds: int = Field(default=120, ge=15)
     google_enabled: bool = False
     canvas_enabled: bool = False
     slack_enabled: bool = False
@@ -113,6 +129,12 @@ class Settings(BaseSettings):
             problems.append("DELLA_MONITOR_TOKEN must be set to >=24 random characters")
         if "*" in self.cors_origins:
             problems.append("wildcard CORS is not allowed in production")
+        if self.notification_sink == "mock":
+            problems.append("DELLA_NOTIFICATION_SINK=mock is test-only (it is not a delivery)")
+        if self.apns_enabled:
+            problems.append("DELLA_APNS_ENABLED: no APNs adapter exists in this build")
+        if self.ai_provider == "mock":
+            problems.append("DELLA_AI_PROVIDER=mock is not allowed in production")
         if problems:
             raise ValueError("; ".join(problems))
         return self

@@ -53,9 +53,10 @@ class MockChatProvider:
                     "type": "task",
                     "title": out["title"],
                     "due_kind": due["kind"],
-                    "due_value": due["at"],
-                    "timezone": due["timezone"],
+                    "due_value": due.get("at") or due.get("on"),
+                    "timezone": due.get("timezone"),
                     "priority": out["priority"],
+                    "due_source_text": out.get("due_source_text"),
                     "confidence": "high",
                 }
             )

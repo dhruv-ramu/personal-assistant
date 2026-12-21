@@ -557,6 +557,13 @@ class Task(Base):
     created_at: Mapped[datetime] = _ts()
     updated_at: Mapped[datetime] = _ts()
     deleted_at: Mapped[datetime | None] = _ts(nullable=True)
+    # Gate B2: reminder selection. NULL policy = the owner's default for the deadline kind.
+    reminder_policy: Mapped[str | None] = mapped_column(String(40))
+    remind_at: Mapped[datetime | None] = _ts(nullable=True)  # manual reminder, independent of due
+    notifications_muted: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false")
+    )
+    due_source_text: Mapped[str | None] = mapped_column(String(500))
     __table_args__ = (
         CheckConstraint("char_length(title) BETWEEN 1 AND 1000", name="tasks_title_len"),
         CheckConstraint("priority BETWEEN 0 AND 4", name="tasks_priority_range"),
@@ -595,48 +602,224 @@ class TaskEvent(Base):
     occurred_at: Mapped[datetime] = _ts()
 
 
+REMINDER_STATES = (
+    "scheduled",  # planned; may be on a device's local schedule
+    "fired",  # its time passed while the server was running (not proof anyone saw it)
+    "acknowledged",  # the owner said they noticed it (the task is NOT completed by this)
+    "snoozed",  # replaced by a child `snooze` instance; the due date is unchanged
+    "superseded",  # a newer plan for the task replaced it
+    "cancelled",  # task completed/cancelled/muted
+    "obsolete",  # the worker found it no longer applicable at fire time
+    "expired",
+)
+REMINDER_KINDS = ("due", "deadline_offset", "date_only", "manual", "snooze", "escalation")
+
+
 class ReminderInstance(Base):
+    """One planned alert. Immutable apart from `state` and its timestamps: a change of plan
+    creates new rows and supersedes old ones, so ids are stable notification identifiers."""
+
     __tablename__ = "reminder_instances"
     id: Mapped[uuid.UUID] = _id()
     owner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    domain_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("security_domains.id"))
     task_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tasks.id"), index=True)
     task_version: Mapped[int] = mapped_column(BigInteger)
     kind: Mapped[str] = mapped_column(String(30))
+    offset_minutes: Mapped[int | None] = mapped_column(Integer)
     fire_at: Mapped[datetime] = _ts()
     state: Mapped[str] = mapped_column(String(20), default="scheduled")
     escalation_stage: Mapped[int] = mapped_column(SmallInteger, default=0)
+    snooze_count: Mapped[int] = mapped_column(SmallInteger, default=0, server_default=text("0"))
+    parent_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("reminder_instances.id"))
+    policy_slug: Mapped[str | None] = mapped_column(String(40))
+    policy_version: Mapped[int | None] = mapped_column(Integer)
+    schedule_revision: Mapped[int] = mapped_column(BigInteger, default=0, server_default=text("0"))
     dedupe_key: Mapped[str] = mapped_column(String(200), unique=True)
     job_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("jobs.id"))
+    fired_at: Mapped[datetime | None] = _ts(nullable=True)
     acknowledged_at: Mapped[datetime | None] = _ts(nullable=True)
+    snoozed_at: Mapped[datetime | None] = _ts(nullable=True)
     cancelled_at: Mapped[datetime | None] = _ts(nullable=True)
     created_at: Mapped[datetime] = _ts()
     __table_args__ = (
         CheckConstraint(
-            "state IN ('scheduled','fired','cancelled','obsolete','acknowledged')",
-            name="reminder_instances_state",
+            "state IN (" + ",".join(f"'{x}'" for x in REMINDER_STATES) + ")",
+            name="reminder_instances_state_v2",
         ),
-        UniqueConstraint("task_id", "task_version", "fire_at", "escalation_stage"),
+        CheckConstraint(
+            "kind IN (" + ",".join(f"'{x}'" for x in REMINDER_KINDS) + ")",
+            name="reminder_instances_kind",
+        ),
+        CheckConstraint("snooze_count BETWEEN 0 AND 100", name="reminder_instances_snooze_count"),
+        Index("reminder_instances_owner_fire_idx", "owner_id", "fire_at"),
+        # Never two live reminders for the same task/kind/instant/stage.
+        Index(
+            "reminder_instances_live_uq",
+            "task_id",
+            "kind",
+            "fire_at",
+            "escalation_stage",
+            unique=True,
+            postgresql_where=text("state = 'scheduled'"),
+        ),
     )
 
 
 class NotificationAttempt(Base):
-    """Provider-level outcome. Acceptance by a provider is never proof a human saw it."""
+    """Channel-level facts. `local_schedule_confirmed` = iOS accepted a pending request (reported
+    by the device); `accepted_by_mock_sink` = test sink. None of these prove a human saw it."""
 
     __tablename__ = "notification_attempts"
     id: Mapped[uuid.UUID] = _id()
     reminder_instance_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("reminder_instances.id"))
     channel: Mapped[str] = mapped_column(String(30))
     attempted_at: Mapped[datetime] = _ts()
+    device_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("devices.id"))
+    request_id: Mapped[str | None] = mapped_column(String(120))
+    schedule_revision: Mapped[int | None] = mapped_column(BigInteger)
     provider_response_status: Mapped[int | None] = mapped_column(Integer)
     provider_error: Mapped[str | None] = mapped_column(String(200))
     state: Mapped[str] = mapped_column(String(30))
     __table_args__ = (
         CheckConstraint(
-            "channel IN ('mock_sink','apns','local')", name="notification_attempts_channel"
+            "channel IN ('mock_sink','apns','local','local_iphone')",
+            name="notification_attempts_channel_v2",
         ),
         CheckConstraint(
-            "state IN ('accepted_by_mock_sink','accepted_by_provider','failed')",
-            name="notification_attempts_state",
+            "state IN ('accepted_by_mock_sink','accepted_by_provider','failed','not_configured',"
+            "'local_schedule_confirmed','local_schedule_failed')",
+            name="notification_attempts_state_v2",
+        ),
+        Index(
+            "notification_attempts_local_uq",
+            "reminder_instance_id",
+            "device_id",
+            "state",
+            unique=True,
+            postgresql_where=text("channel = 'local_iphone'"),
+        ),
+    )
+
+
+class ReminderPolicy(Base):
+    """Owner-scoped reminder templates. Defaults are created deterministically in code."""
+
+    __tablename__ = "reminder_policies"
+    id: Mapped[uuid.UUID] = _id()
+    owner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    slug: Mapped[str] = mapped_column(String(40))
+    name: Mapped[str] = mapped_column(String(80))
+    applies_to: Mapped[str] = mapped_column(String(10))
+    offsets_minutes: Mapped[list[int]] = mapped_column(JSONB, default=list)
+    date_only_time: Mapped[str | None] = mapped_column(String(5))
+    escalate: Mapped[bool] = mapped_column(Boolean, default=False)
+    escalation_delay_minutes: Mapped[int] = mapped_column(Integer, default=15)
+    max_escalations: Mapped[int] = mapped_column(SmallInteger, default=0)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = _ts()
+    updated_at: Mapped[datetime] = _ts()
+    __table_args__ = (
+        UniqueConstraint("owner_id", "slug"),
+        CheckConstraint("applies_to IN ('timed','date_only')", name="reminder_policies_applies"),
+        CheckConstraint("max_escalations BETWEEN 0 AND 1", name="reminder_policies_max_esc"),
+        CheckConstraint(
+            "escalation_delay_minutes BETWEEN 5 AND 240", name="reminder_policies_esc_delay"
+        ),
+    )
+
+
+class NotificationPreferences(Base):
+    """Per-owner notification settings. The row is also the owner's *schedule lock*: every change
+    to reminder instances takes `FOR UPDATE` on it first and bumps `schedule_revision`."""
+
+    __tablename__ = "notification_preferences"
+    owner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    default_timed_policy: Mapped[str] = mapped_column(String(40), default="standard")
+    date_only_policy: Mapped[str] = mapped_column(String(40), default="date_only_none")
+    quiet_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    quiet_start: Mapped[str] = mapped_column(String(5), default="22:00")
+    quiet_end: Mapped[str] = mapped_column(String(5), default="08:00")
+    quiet_timezone: Mapped[str | None] = mapped_column(String(64))  # NULL = owner home zone
+    quiet_action: Mapped[str] = mapped_column(String(10), default="defer")
+    quiet_high_priority_action: Mapped[str] = mapped_column(String(10), default="defer")
+    redact_on_lock_screen: Mapped[bool] = mapped_column(Boolean, default=True)
+    escalation_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    morning_checkin_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    morning_checkin_time: Mapped[str] = mapped_column(String(5), default="08:30")
+    evening_review_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    evening_review_time: Mapped[str] = mapped_column(String(5), default="20:30")
+    schedule_revision: Mapped[int] = mapped_column(BigInteger, default=0)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    updated_at: Mapped[datetime] = _ts()
+    __table_args__ = (
+        CheckConstraint("quiet_action IN ('defer','suppress')", name="notif_prefs_quiet_action"),
+        CheckConstraint(
+            "quiet_high_priority_action IN ('defer','allow')", name="notif_prefs_quiet_high"
+        ),
+    )
+
+
+class ScheduleRevision(Base):
+    """Append-only log of schedule generations (why the owner's reminder set changed)."""
+
+    __tablename__ = "notification_schedule_revisions"
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    owner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    revision: Mapped[int] = mapped_column(BigInteger)
+    reason: Mapped[str] = mapped_column(String(40))
+    created_at: Mapped[datetime] = _ts()
+    __table_args__ = (UniqueConstraint("owner_id", "revision"),)
+
+
+class NotificationInteraction(Base):
+    """Owner actions on a reminder (acknowledge/snooze/open). Unique client event id makes
+    redelivered actions idempotent; the stored outcome is replayed."""
+
+    __tablename__ = "notification_interactions"
+    id: Mapped[uuid.UUID] = _id()
+    owner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    client_event_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    device_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("devices.id"))
+    reminder_instance_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("reminder_instances.id"))
+    action: Mapped[str] = mapped_column(String(20))
+    occurred_at: Mapped[datetime | None] = _ts(nullable=True)  # client clock, informational
+    received_at: Mapped[datetime] = _ts()
+    request_fingerprint: Mapped[str] = mapped_column(String(64))
+    outcome: Mapped[str] = mapped_column(String(20))
+    result_json: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    __table_args__ = (
+        UniqueConstraint("owner_id", "client_event_id"),
+        CheckConstraint(
+            "action IN ('acknowledge','snooze','open','dismiss')", name="notif_interactions_action"
+        ),
+        CheckConstraint("outcome IN ('applied','noop','stale')", name="notif_interactions_outcome"),
+    )
+
+
+class DeviceNotificationState(Base):
+    """What a device last told us about its local notification state. Permission is per device
+    and re-reported on every sync; it is never assumed to stay granted."""
+
+    __tablename__ = "device_notification_settings"
+    device_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("devices.id"), primary_key=True)
+    owner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    permission: Mapped[str] = mapped_column(String(20), default="unknown")
+    permission_observed_at: Mapped[datetime | None] = _ts(nullable=True)
+    last_schedule_fetch_at: Mapped[datetime | None] = _ts(nullable=True)
+    last_fetched_revision: Mapped[int | None] = mapped_column(BigInteger)
+    last_receipt_at: Mapped[datetime | None] = _ts(nullable=True)
+    last_applied_revision: Mapped[int | None] = mapped_column(BigInteger)
+    pending_local_count: Mapped[int | None] = mapped_column(Integer)
+    next_local_fire_at: Mapped[datetime | None] = _ts(nullable=True)
+    active_timezone: Mapped[str | None] = mapped_column(String(64))
+    last_error: Mapped[str | None] = mapped_column(String(200))
+    updated_at: Mapped[datetime] = _ts()
+    __table_args__ = (
+        CheckConstraint(
+            "permission IN ('unknown','not_determined','denied','authorized','provisional',"
+            "'ephemeral')",
+            name="device_notif_permission",
         ),
     )
 

@@ -49,6 +49,14 @@ def validate(payload: dict[str, Any], summary_text: str) -> dict[str, Any] | Non
             title=title,
             due=due,
             priority=int(payload.get("priority", 2)),
+            reminder_policy=(
+                None
+                if payload.get("reminder_policy") in (None, "", "default")
+                else payload["reminder_policy"]
+            ),
+            due_source_text=(
+                str(payload["due_source_text"])[:500] if payload.get("due_source_text") else None
+            ),
         ).model_dump(mode="json")
     except (KeyError, ValueError, TypeError, ValidationError, ValidationFailed):
         return None

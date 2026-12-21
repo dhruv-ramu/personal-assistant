@@ -142,7 +142,10 @@ def test_due_reminder_reaches_mock_sink_after_restart(
             "at": "2027-01-05T09:05:00-08:00",
             "timezone": "America/Los_Angeles",
         },
+        reminder_policy="at_deadline",
     )
+    # The internal mock sink is opt-in (test/dev only) and is never a device notification.
+    settings = settings.model_copy(update={"notification_sink": "mock"})
     # Not yet due: nothing happens.
     assert run_worker_once(factory, settings, clock.now, "w1") == 0
     # "Restart": brand-new worker identity and scheduler, job state comes only from the DB.
@@ -167,6 +170,7 @@ def test_leased_reminder_for_completed_task_is_obsolete(
             "at": "2027-01-05T09:05:00-08:00",
             "timezone": "America/Los_Angeles",
         },
+        reminder_policy="at_deadline",
     )
     clock.advance(timedelta(minutes=6))
     with transaction(factory) as s:

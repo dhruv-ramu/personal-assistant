@@ -1,4 +1,5 @@
-"""Integration status. Gate A connects nothing; this endpoint must never claim otherwise."""
+"""Integration status. Nothing is connected yet; this endpoint must never claim otherwise.
+Notification status moved to api.v1.reminders (Gate B2)."""
 
 from __future__ import annotations
 
@@ -15,16 +16,3 @@ router = APIRouter(prefix="/v1", tags=["integrations"])
 @router.get("/integrations")
 def list_integrations(p: Auth, ctx: Ctx) -> Any:
     return envelope(integration_statuses(ctx.settings))
-
-
-@router.get("/notifications/status")
-def notification_status(p: Auth, ctx: Ctx) -> Any:
-    return envelope(
-        {
-            "server_push": (
-                "configured_unverified" if ctx.settings.apns_enabled else "not_configured"
-            ),
-            "delivery_sink": "mock_sink",
-            "note": "Gate A records reminders in an internal mock sink. No device is notified.",
-        }
-    )

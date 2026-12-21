@@ -19,18 +19,27 @@ public final class AppModel {
     let session: SessionManager
     let transport: HTTPTransport
     public let outbox: MessageOutbox?
-    public let notifications: NotificationClient
+    public let reminders: ReminderCenter
 
     public init(store: CredentialStore, transport: HTTPTransport = URLSessionTransport(),
-                defaultServerURL: URL, outbox: MessageOutbox?, notifications: NotificationClient = SystemNotificationClient(),
+                defaultServerURL: URL, outbox: MessageOutbox?,
+                notificationCenter: NotificationCenterClient = SystemNotificationCenter(),
+                actionQueue: ReminderActionQueue = ReminderActionQueue(directory: nil),
+                syncStore: SyncStateStore = UserDefaultsSyncStateStore(),
                 isDemo: Bool = false) {
         self.store = store
         self.transport = transport
         self.serverURL = defaultServerURL
         self.outbox = outbox
-        self.notifications = notifications
         self.isDemo = isDemo
         self.session = SessionManager(store: store)
+        self.reminders = ReminderCenter(center: notificationCenter, queue: actionQueue, store: syncStore)
+    }
+
+    private func attachReminders() {
+        // Receipts report the phone's *active* zone; deadlines keep their own zones server-side.
+        reminders.attach(api: api) { TimeZone.current.identifier }
+        NotificationInbox.shared.attach(reminders)
     }
 
     public var homeTimeZone: TimeZone {
@@ -42,7 +51,9 @@ public final class AppModel {
         serverURL = creds.serverURL
         api = DellaAPI(baseURL: creds.serverURL, transport: transport, session: session)
         phase = .paired
+        attachReminders()
         await refreshProfile()
+        if !isDemo { await reminders.start() }
     }
 
     public func pair(code: String, deviceName: String, platform: String) async throws {
@@ -50,12 +61,14 @@ public final class AppModel {
             .pair(code: code, platform: platform, deviceName: deviceName)
         api = DellaAPI(baseURL: serverURL, transport: transport, session: session)
         phase = .paired
+        attachReminders()
         await refreshProfile()
+        await reminders.start()
     }
 
     public func refreshProfile() async {
         guard let api else { return }
-        do { me = try await api.me(); isOffline = false } catch { report(error) }
+        do { me = try await api.me(); markOnline() } catch { report(error) }
     }
 
     /// Central error routing: offline and revocation change app-wide state.
@@ -70,7 +83,22 @@ public final class AppModel {
         }
     }
 
-    public func markOnline() { isOffline = false }
+    /// Network recovery triggers a reminder sync (queued actions first, then the schedule).
+    public func markOnline() {
+        let wasOffline = isOffline
+        isOffline = false
+        if wasOffline, phase == .paired, !isDemo { Task { await reminders.sync(reason: "network_recovered") } }
+    }
+
+    /// Called when the app returns to the foreground.
+    public func becameActive() async {
+        guard phase == .paired else { return }
+        await refreshProfile()
+        if !isDemo {
+            await reminders.refreshPermission()
+            await reminders.sync(reason: "foreground")
+        }
+    }
 
     public func signOut() async {
         if let api { try? await api.logout() }

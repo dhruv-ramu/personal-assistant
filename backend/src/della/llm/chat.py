@@ -101,7 +101,16 @@ PROPOSE_TASK_TOOL: dict[str, Any] = {
     "input_schema": {
         "type": "object",
         "additionalProperties": False,
-        "required": ["title", "due_kind", "due_value", "timezone", "priority", "confidence"],
+        "required": [
+            "title",
+            "due_kind",
+            "due_value",
+            "timezone",
+            "priority",
+            "confidence",
+            "reminder_policy",
+            "due_source_text",
+        ],
         "properties": {
             "title": {"type": "string"},
             "due_kind": {"type": "string", "enum": ["none", "date", "datetime"]},
@@ -112,6 +121,15 @@ PROPOSE_TASK_TOOL: dict[str, Any] = {
             "timezone": {"type": "string", "description": "IANA zone"},
             "priority": {"type": "integer", "enum": [0, 1, 2, 3, 4]},
             "confidence": {"type": "string", "enum": ["high", "low"]},
+            "reminder_policy": {
+                "type": "string",
+                "enum": ["default", "none", "minimal", "standard", "high_attention"],
+                "description": "Reminder template; 'default' unless the owner asked for one",
+            },
+            "due_source_text": {
+                "type": "string",
+                "description": "The owner's own words for the deadline, e.g. 'Tuesday at 4 PM'",
+            },
         },
     },
 }

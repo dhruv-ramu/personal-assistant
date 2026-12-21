@@ -218,6 +218,53 @@ public actor DellaAPI {
     public func aiStatus() async throws -> AIStatusDTO { try await call("GET", "/v1/ai/status") }
     public func aiUsage() async throws -> AIUsageDTO { try await call("GET", "/v1/ai/usage") }
 
+    // MARK: Gate B2 — reminders, local notification schedule, settings, briefing
+
+    public func tasks(view: String, query extra: [URLQueryItem]) async throws -> [TaskDTO] {
+        try await call("GET", "/v1/tasks", query: [URLQueryItem(name: "view", value: view), URLQueryItem(name: "limit", value: "200")] + extra)
+    }
+
+    public func updateTask(id: String, version: Int, _ req: TaskPatchRequest, idempotencyKey: String) async throws -> TaskDTO {
+        try await call("PATCH", "/v1/tasks/\(id)", body: req, headers: ["If-Match": "\"\(version)\"", "Idempotency-Key": idempotencyKey])
+    }
+
+    public func completeTask(id: String, version: Int, idempotencyKey: String) async throws -> TaskDTO {
+        try await call("POST", "/v1/tasks/\(id)/complete", body: [String: String](),
+                       headers: ["If-Match": "\"\(version)\"", "Idempotency-Key": idempotencyKey])
+    }
+
+    public func taskReminders(id: String) async throws -> [ReminderDTO] { try await call("GET", "/v1/tasks/\(id)/reminders") }
+
+    public func notificationSchedule() async throws -> ScheduleDTO { try await call("GET", "/v1/notifications/schedule") }
+
+    public func sendReceipt(_ receipt: ClientReceiptRequest) async throws -> ReceiptResultDTO {
+        try await call("POST", "/v1/notifications/client-receipts", body: receipt)
+    }
+
+    public func acknowledgeReminder(id: String, request: ReminderActionRequest) async throws -> InteractionResultDTO {
+        try await call("POST", "/v1/reminders/\(id)/acknowledge", body: request)
+    }
+
+    public func snoozeReminder(id: String, request: ReminderActionRequest) async throws -> InteractionResultDTO {
+        try await call("POST", "/v1/reminders/\(id)/snooze", body: request)
+    }
+
+    public func previewReminders(_ req: ReminderPreviewRequest) async throws -> ReminderPreviewDTO {
+        try await call("POST", "/v1/reminders/preview", body: req)
+    }
+
+    public func reminderPolicies() async throws -> [ReminderPolicyDTO] { try await call("GET", "/v1/reminder-policies") }
+
+    public func notificationSettings() async throws -> NotificationPrefsDTO { try await call("GET", "/v1/settings/notifications") }
+
+    public func updateNotificationSettings(version: Int, _ patch: NotificationPrefsPatch) async throws -> NotificationPrefsDTO {
+        try await call("PATCH", "/v1/settings/notifications", body: patch, headers: ["If-Match": "\"\(version)\""])
+    }
+
+    public func briefing(date: String? = nil) async throws -> BriefingDTO {
+        try await call("GET", "/v1/briefings/today", query: date.map { [URLQueryItem(name: "date", value: $0)] } ?? [])
+    }
+
     // MARK: plumbing
 
     private func callEnvelope<T: Decodable & Sendable>(_ method: String, _ path: String, query: [URLQueryItem]) async throws -> Envelope<T> {
@@ -352,3 +399,5 @@ public enum AnyCodableValue: Decodable, Sendable {
         else { self = .string(try c.decode(String.self)) }
     }
 }
+
+extension DellaAPI: ScheduleAPI, ReminderActionAPI {}

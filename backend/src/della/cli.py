@@ -18,6 +18,7 @@ from della.db import make_engine, make_session_factory, transaction
 from della.domain.domains import DomainScope
 from della.domain.tasks import Actor
 from della.logs import configure_logging
+from della.reminders.service import ReminderConfig
 
 
 def _factory() -> sessionmaker[Session]:
@@ -227,7 +228,7 @@ def cmd_seed(_: argparse.Namespace) -> int:
                 due=due,
                 domain="personal",
                 source_kind="dev_seed",
-                date_only_time=settings.date_only_reminder_time,
+                reminders=ReminderConfig.from_settings(settings),
             )
     print(f"seeded {len(samples)} synthetic [Sample] tasks")
     return 0
@@ -252,7 +253,8 @@ def cmd_inject_reminder(args: argparse.Namespace) -> int:
             due=make_datetime_due(now + timedelta(seconds=args.seconds), actor.home_timezone),
             domain="personal",
             source_kind="dev_seed",
-            date_only_time=settings.date_only_reminder_time,
+            reminders=ReminderConfig.from_settings(settings),
+            reminder_policy="at_deadline",
         )
         print(json.dumps({"task_id": str(t.id), "reminders": reminders(s, t.id)}, indent=2))
     print("The worker will record it in the MOCK SINK; no device is notified.")

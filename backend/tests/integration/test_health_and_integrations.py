@@ -52,7 +52,7 @@ def test_integrations_are_honest(client, device) -> None:
     assert data and all(i["connected"] is False for i in data)
     assert all(i["status"] == "not_configured" for i in data)
     n = client.get("/v1/notifications/status", headers=device.headers).json()["data"]
-    assert n["server_push"] == "not_configured" and n["delivery_sink"] == "mock_sink"
+    assert n["server_push"] == "not_configured" and n["delivery_sink"] == "none"
 
 
 def test_enabled_flag_without_connector_is_not_connected(client, device, settings) -> None:

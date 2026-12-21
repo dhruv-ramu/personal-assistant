@@ -23,8 +23,32 @@ def test_production_accepts_hardened_config() -> None:
         database_url=SecretStr("postgresql+psycopg://della:Zx9-long-random@db/della"),
         secret_key=SecretStr("x" * 48),
         monitor_token=SecretStr("m" * 32),
+        ai_provider="disabled",
     )
     assert s.env == "production"
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "needle"),
+    [
+        ("notification_sink", "mock", "NOTIFICATION_SINK"),
+        ("apns_enabled", True, "APNS"),
+        ("ai_provider", "mock", "AI_PROVIDER"),
+    ],
+)
+def test_t56_production_rejects_mock_delivery_and_unimplemented_push(field, value, needle) -> None:
+    hardened = {
+        "env": "production",
+        "bootstrap_allowed": False,
+        "public_base_url": "https://della.example.test",
+        "database_url": SecretStr("postgresql+psycopg://della:Zx9-long-random@db/della"),
+        "secret_key": SecretStr("x" * 48),
+        "monitor_token": SecretStr("m" * 32),
+        "ai_provider": "disabled",
+    }
+    with pytest.raises(ValidationError) as e:
+        Settings(**{**hardened, field: value})
+    assert needle in str(e.value)
 
 
 def test_production_rejects_wildcard_cors() -> None:

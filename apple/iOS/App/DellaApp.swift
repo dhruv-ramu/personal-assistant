@@ -1,9 +1,43 @@
 import DellaCore
 import DellaUI
 import SwiftUI
+import UIKit
+import UserNotifications
+
+/// Installs the notification delegate at launch (before any view exists), so taps and action
+/// buttons are handled even when the app was not running. Responses are forwarded to
+/// NotificationInbox, which buffers them until the app model is ready and drops duplicates.
+final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    func application(_ application: UIApplication,
+                     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        UNUserNotificationCenter.current().delegate = self
+        return true
+    }
+
+    /// Notification arrives while Della is open: show the banner and update in-app state.
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification)
+        async -> UNNotificationPresentationOptions {
+        let title = notification.request.content.title
+        await MainActor.run { NotificationInbox.shared.presented(title: title) }
+        return [.banner, .list, .sound]
+    }
+
+    /// Tap, "Acknowledge", "Snooze 15m" or "Open Task" — in any app state, including locked.
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        let action = response.actionIdentifier
+        let requestId = response.notification.request.identifier
+        var info: [String: String] = [:]
+        for (k, v) in response.notification.request.content.userInfo {
+            if let k = k as? String, let v = v as? String { info[k] = v }
+        }
+        let frozen = info
+        await NotificationInbox.shared.receive(actionId: action, requestId: requestId, userInfo: frozen)
+    }
+}
 
 @main
 struct DellaApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var app = DellaApp.makeModel()
     @Environment(\.scenePhase) private var scenePhase
 
@@ -12,7 +46,8 @@ struct DellaApp: App {
             RootView()
                 .environment(app)
                 .onChange(of: scenePhase) { _, phase in
-                    if phase == .active { Task { await app.refreshProfile() } }
+                    // Foreground return: re-check permission and reconcile the local schedule.
+                    if phase == .active { Task { await app.becameActive() } }
                 }
         }
     }
@@ -20,12 +55,19 @@ struct DellaApp: App {
     @MainActor static func makeModel() -> AppModel {
         #if DEBUG
         // UI tests start from a clean, unpaired state. Debug builds only.
-        if CommandLine.arguments.contains("-uitest-reset") { try? KeychainCredentialStore().clear() }
+        if CommandLine.arguments.contains("-uitest-reset") {
+            try? KeychainCredentialStore().clear()
+            UserDefaults.standard.removeObject(forKey: "della.notif.rev")
+            UserDefaults.standard.removeObject(forKey: "della.notif.lastSync")
+            UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
+        }
         #endif
         // Default server comes from the build setting DELLA_DEFAULT_SERVER_URL (Info.plist), never a secret.
         let configured = Bundle.main.object(forInfoDictionaryKey: "DellaDefaultServerURL") as? String
         let server = configured.flatMap(URL.init(string:)) ?? URL(string: "http://localhost:8000")!
-        let outbox: MessageOutbox? = (try? FileMessageOutbox.defaultDirectory()).map { FileMessageOutbox(directory: $0) }
-        return AppModel(store: KeychainCredentialStore(), defaultServerURL: server, outbox: outbox)
+        let dir = try? FileMessageOutbox.defaultDirectory()
+        let outbox: MessageOutbox? = dir.map { FileMessageOutbox(directory: $0) }
+        return AppModel(store: KeychainCredentialStore(), defaultServerURL: server, outbox: outbox,
+                        actionQueue: ReminderActionQueue(directory: dir))
     }
 }

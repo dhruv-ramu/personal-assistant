@@ -21,6 +21,7 @@ from della.api.v1 import (
     devices,
     health,
     integrations,
+    reminders,
     tasks,
 )
 from della.config import Settings, get_settings
@@ -159,6 +160,7 @@ def create_app(settings: Settings | None = None, clock: Clock | None = None) -> 
         artifacts.router,
         ai.router,
         integrations.router,
+        reminders.router,
     ):
         app.include_router(router)
     return app
