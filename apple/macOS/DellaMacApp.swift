@@ -28,6 +28,7 @@ struct MacMenuView: View {
     @State private var error: String?
     @State private var newTask = ""
     @State private var saved: String?
+    @State private var folder = FolderIndex()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -73,7 +74,26 @@ struct MacMenuView: View {
             TextField("Quick add a task…", text: $newTask).onSubmit { Task { await add() } }
             Button("Add") { Task { await add() } }.disabled(newTask.trimmingCharacters(in: .whitespaces).isEmpty)
         }
+        Button("Capture clipboard as a task") { Task { await captureClipboard() } }
+            .buttonStyle(.borderless).font(.caption)
         if let saved { Text(saved).font(.caption).foregroundStyle(.secondary) }
+        Divider()
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Folder on this Mac").font(.subheadline.bold())
+            if let name = folder.rootName {
+                Text(name).font(.caption)
+                HStack {
+                    Button("Rescan") { folder.scan() }
+                    Button("Send \(folder.pending.count) to Della") { Task { if let api = app.api { await folder.sendPending(api: api) } } }
+                        .disabled(folder.pending.isEmpty || folder.busy)
+                    Button("Forget") { folder.forgetFolder() }
+                }
+                .buttonStyle(.borderless).font(.caption)
+            } else {
+                Button("Choose a folder to index…") { folder.chooseFolder() }.buttonStyle(.borderless).font(.caption)
+            }
+            if let s = folder.status { Text(s).font(.caption2).foregroundStyle(.secondary) }
+        }
         Divider()
         HStack {
             Button("Sign out this Mac") { Task { await app.signOut() } }.buttonStyle(.borderless)
@@ -89,6 +109,17 @@ struct MacMenuView: View {
         do { briefing = try await api.briefing(); error = nil } catch let e as DellaError {
             app.report(e); error = e.userMessage
         } catch { self.error = "Couldn't load." }
+    }
+
+    private func captureClipboard() async {
+        guard let api = app.api, let text = ClipboardCapture.text(), !text.isEmpty else { saved = "Clipboard has no text."; return }
+        let title = String(text.prefix(200))
+        do {
+            _ = try await api.createTask(TaskCreateRequest(title: title, detail: text.count > 200 ? text : nil),
+                                         idempotencyKey: "mac-clip:\(UUID().uuidString.lowercased())")
+            saved = "Captured clipboard as a task."
+            await load()
+        } catch let e as DellaError { saved = e.userMessage } catch {}
     }
 
     private func add() async {
