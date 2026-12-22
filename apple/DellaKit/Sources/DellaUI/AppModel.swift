@@ -79,7 +79,16 @@ public final class AppModel {
         await task.value
     }
 
+    /// Debug UI tests (`-uitest-reset`): start unpaired even if a credential reappears between the
+    /// reset and startup (e.g. a late write from the previous test's process).
+    public var forceUnpairedLaunch = false
+
     private func runBootstrap() async {
+        if forceUnpairedLaunch {
+            try? store.clear()
+            phase = .unpaired
+            return
+        }
         guard let creds = try? store.load() else { phase = .unpaired; return }
         serverURL = creds.serverURL
         api = DellaAPI(baseURL: creds.serverURL, transport: transport, session: session)
@@ -122,6 +131,11 @@ public final class AppModel {
             me = try? await api.me()
             await reminders.sync(reason: "timezone_changed")
         } catch { report(error) }
+    }
+
+    /// Send text into the one thread (Services menu, Siri, share sheets).
+    public func sendToThread(_ text: String) async {
+        await thread.conversation.sendText(text, self)
     }
 
     /// Settings toggle: follow this device's zone, or keep the current home zone.

@@ -153,6 +153,7 @@ struct NotificationSettingsView: View {
                                 .environment(\.timeZone, app.homeTimeZone)
                         }
                         Toggle("Overdue nudges", isOn: boolBinding(t.nudgesEnabled) { p, v in p.threadNudgesEnabled = v })
+                        Toggle("Weekly review (Sunday evening)", isOn: boolBinding(t.weeklyEnabled ?? true) { p, v in p.threadWeeklyEnabled = v })
                     } header: { Text("Messages from Della") } footer: {
                         Text("Della writes these in your conversation from your tasks. No AI is used and nothing changes until you reply. At most 3 nudges a day; quiet hours are respected.")
                     }

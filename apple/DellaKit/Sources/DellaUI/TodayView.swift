@@ -106,6 +106,7 @@ struct TodayView: View {
         case .loaded(let b):
             attention(b)
             SuggestionsCard(openTasks: openTasks)
+            HabitsCard()
             PlanCard()
             if let cal = b.calendar, cal.status == "connected" || cal.status == "degraded" {
                 GoogleEventsCard(calendar: cal)

@@ -20,6 +20,7 @@ targets:
     platform: iOS
     sources:
       - path: iOS/App
+      - path: iOS/Shared
     dependencies:
       - package: DellaKit
         product: DellaCore
@@ -44,6 +45,8 @@ targets:
         BGTaskSchedulerPermittedIdentifiers: [della.refresh]
         UIBackgroundModes: [fetch]
         NSMicrophoneUsageDescription: Della records voice notes only while you hold the record screen open. Recordings are sent to your own Della server.
+        NSLocationWhenInUseUsageDescription: Della uses your location only to alert you when you arrive at or leave a place you chose for a task. iOS checks this on the iPhone; your location is never sent to Della's server.
+        NSSupportsLiveActivities: true
         # Allows http://localhost for the simulator talking to the local dev server only.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
@@ -70,6 +73,7 @@ targets:
     platform: iOS
     sources:
       - path: iOS/Widgets
+      - path: iOS/Shared
     info:
       path: iOS/Widgets/Info.plist
       properties:
@@ -142,6 +146,16 @@ targets:
         DellaDefaultServerURL: $(DELLA_DEFAULT_SERVER_URL)
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
+        # Services menu: selected text in any app -> Della.
+        NSServices:
+          - NSMenuItem: {default: Send to Della}
+            NSMessage: sendToDella
+            NSPortName: Della
+            NSSendTypes: [public.utf8-plain-text, NSStringPboardType]
+          - NSMenuItem: {default: Add as Della Task}
+            NSMessage: addDellaTask
+            NSPortName: Della
+            NSSendTypes: [public.utf8-plain-text, NSStringPboardType]
     entitlements:
       path: macOS/DellaMac.entitlements
       properties:

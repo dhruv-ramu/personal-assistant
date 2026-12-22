@@ -69,6 +69,14 @@ def _aware(v: datetime | None) -> datetime | None:
     return v
 
 
+class LocationIn(_In):
+    label: str = Field(min_length=1, max_length=120)
+    latitude: float = Field(ge=-90, le=90)
+    longitude: float = Field(ge=-180, le=180)
+    radius_m: int = Field(default=150, ge=50, le=2000)
+    on: Literal["arrive", "leave"] = "arrive"
+
+
 class TaskCreateIn(_In):
     title: str = Field(min_length=1, max_length=1000)
     detail: str | None = Field(default=None, max_length=20000)
@@ -82,6 +90,10 @@ class TaskCreateIn(_In):
     notifications_muted: bool = False
     due_source_text: str | None = Field(default=None, max_length=500)
     recurrence: RecurrenceIn | None = None
+    project: str | None = Field(default=None, max_length=80)
+    parent_task_id: uuid.UUID | None = None
+    is_habit: bool = False
+    location_reminder: LocationIn | None = None
 
 
 class TaskPatchIn(_In):
@@ -99,6 +111,10 @@ class TaskPatchIn(_In):
     notifications_muted: bool | None = None
     due_source_text: str | None = Field(default=None, max_length=500)
     recurrence: RecurrenceIn | None = None  # send null to stop repeating
+    project: str | None = Field(default=None, max_length=80)  # null clears
+    parent_task_id: uuid.UUID | None = None  # null makes it top-level
+    is_habit: bool | None = None
+    location_reminder: LocationIn | None = None  # null clears
 
 
 class PlanIn(_In):
@@ -166,6 +182,7 @@ class NotificationSettingsPatchIn(_In):
     thread_wrap_enabled: bool | None = None
     thread_wrap_time: HHMM | None = None
     thread_nudges_enabled: bool | None = None
+    thread_weekly_enabled: bool | None = None
 
 
 class PolicyPatchIn(_In):

@@ -54,8 +54,12 @@
 	<string>Della shows upcoming birthdays from contacts you share with it. Contacts stay on this phone.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Della uses Face ID only if you turn on the app lock in Settings.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Della uses your location only to alert you when you arrive at or leave a place you chose for a task. iOS checks this on the iPhone; your location is never sent to Della's server.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Della records voice notes only while you hold the record screen open. Recordings are sent to your own Della server.</string>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>fetch</string>

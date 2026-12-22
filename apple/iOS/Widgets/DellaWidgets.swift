@@ -66,6 +66,13 @@ struct DellaWidgetView: View {
 }
 
 @main
+struct DellaWidgetBundle: WidgetBundle {
+    var body: some Widget {
+        DellaWidgets()
+        NextTaskLiveActivity()
+    }
+}
+
 struct DellaWidgets: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "DellaToday", provider: Provider()) { DellaWidgetView(entry: $0) }

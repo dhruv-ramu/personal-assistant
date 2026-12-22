@@ -127,6 +127,18 @@ final class DellaUITests: XCTestCase {
         XCTAssertTrue(outcomeText.waitForExistence(timeout: 15), "expected a confirmed local scheduling outcome")
         snap(app, "04-chat-confirmed")
 
+        // Search the whole conversation (server-side).
+        app.buttons["Search conversation"].tap()
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap(); field.typeText("report \(tag)")
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "report \(tag)")).firstMatch
+            .waitForExistence(timeout: 10), "search found nothing")
+        snap(app, "04a-thread-search")
+        if app.buttons["Cancel"].exists { app.buttons["Cancel"].firstMatch.tap() }  // leave search mode
+        let done = app.buttons["Done"].firstMatch
+        if done.waitForExistence(timeout: 3) { done.tap() } else { app.swipeDown(velocity: .fast) }
+
         // Tasks: the confirmed task appears under Upcoming
         app.tabBars.buttons["Tasks"].tap()
         app.buttons["Upcoming"].firstMatch.tap()
@@ -159,7 +171,10 @@ final class DellaUITests: XCTestCase {
         // Settings: nothing may claim to be connected
         app.tabBars.buttons["Today"].tap()
         app.buttons["Settings"].tap()
-        XCTAssertTrue(app.staticTexts["Google Calendar"].waitForExistence(timeout: 10))
+        let gcal = app.staticTexts["Google Calendar"]
+        _ = app.staticTexts["Time zone"].waitForExistence(timeout: 10)
+        for _ in 0..<5 where !gcal.exists { app.swipeUp() }
+        XCTAssertTrue(gcal.waitForExistence(timeout: 10))
         XCTAssertFalse(app.staticTexts["Connected"].exists)
         snap(app, "09-settings")
     }

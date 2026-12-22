@@ -47,6 +47,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var model = SettingsViewModel()
     @State private var later: LaterFeature?
+    @AppStorage("della.liveActivity") private var liveActivity = true
 
     var body: some View {
         NavigationStack {
@@ -55,6 +56,18 @@ struct SettingsView: View {
                     LabeledContent(DeviceInfo.name, value: app.phase == .paired ? "Paired" : "Unpaired")
                     LabeledContent("Server", value: app.isDemo ? "Demo (none)" : app.serverURL.host() ?? "")
                 }
+                #if os(iOS)
+                if !app.isDemo {
+                    Section {
+                        Toggle("Next task on Lock Screen", isOn: $liveActivity)
+                            .onChange(of: liveActivity) {
+                                NotificationCenter.default.post(name: .init("della.liveActivityChanged"), object: nil)
+                            }
+                    } footer: {
+                        Text("Shows your next timed task (due within 12 hours) as a Live Activity on the Lock Screen and in the Dynamic Island. Titles are hidden if you hide details on the lock screen.")
+                    }
+                }
+                #endif
                 if let me = app.me, !app.isDemo {
                     Section {
                         LabeledContent("Home time zone", value: me.homeTimezone.replacingOccurrences(of: "_", with: " "))

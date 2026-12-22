@@ -96,6 +96,7 @@ public struct DellaCommands: Commands {
 struct MacNotificationSettings: View {
     @Environment(AppModel.self) private var app
     @AppStorage("della.mac.reminderAlerts") private var reminderAlerts = true
+    @AppStorage("della.mac.hotkey") private var hotkey = true
     @State private var status: UNAuthorizationStatus?
 
     var body: some View {
@@ -109,6 +110,12 @@ struct MacNotificationSettings: View {
                     }
                 }
                 Text("Della's replies arrive as banners with Reply, like Messages, while Della is running (it stays in the menu bar when you close the window). Unread replies show on the Dock icon.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section {
+                Toggle("Quick Capture hotkey (⌃⌥Space)", isOn: $hotkey)
+                    .onChange(of: hotkey) { NotificationCenter.default.post(name: .init("della.hotkeyChanged"), object: nil) }
+                Text("Opens a capture box over any app. Selected text in any app can also go to Della from the Services menu (right-click › Services › Send to Della / Add as Della Task).")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section {

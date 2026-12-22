@@ -146,6 +146,9 @@ struct MessagesScreen: View {
     @State private var showRecorder = false
     /// Pinned to the newest message unless the owner scrolls up themselves (like Messages).
     @State private var follow = true
+    @State private var pendingCheck: MessageDTO?
+    @State private var showSearch = false
+    @State private var showPinned = false
     @State private var position = ScrollPosition(edge: .bottom)
     @FocusState private var composerFocused: Bool
 
@@ -154,6 +157,10 @@ struct MessagesScreen: View {
             if let e = model.actionError {
                 ErrorBanner(e.userMessage).padding(.horizontal).onTapGesture { model.actionError = nil }
             }
+            if let n = model.notice {
+                ReminderBanner(message: n) { model.notice = nil }
+            }
+            if !model.pinned.isEmpty { pinnedStrip }
             #if os(iOS)
             if typeSize.isAccessibilitySize, let s = statusText {
                 Text(s).font(.footnote).foregroundStyle(Theme.warning).multilineTextAlignment(.center)
@@ -174,11 +181,21 @@ struct MessagesScreen: View {
         .toolbar {
             // The compact avatar header can't grow; at accessibility sizes use the standard title.
             if !typeSize.isAccessibilitySize { ToolbarItem(placement: .principal) { header } }
+            ToolbarItem(placement: .topBarTrailing) { searchButton }
         }
         #else
         .navigationSubtitle(statusText ?? "Your assistant")
+        .toolbar { ToolbarItem(placement: .primaryAction) { searchButton } }
         #endif
-        .task { await model.load(app); await model.flush(app) }
+        .task { await model.load(app); await model.flush(app); await model.loadPinned(app) }
+        .sheet(isPresented: $showSearch) {
+            ThreadSearchSheet { m in showSearch = false; Task { await jump(to: m.id) } }
+        }
+        .confirmationDialog("Mark this task done?", isPresented: Binding(
+            get: { pendingCheck != nil }, set: { if !$0 { pendingCheck = nil } }), titleVisibility: .visible) {
+            Button("Mark done") { if let m = pendingCheck { Task { await model.react(m, "check", app) } }; pendingCheck = nil }
+            Button("Cancel", role: .cancel) { pendingCheck = nil }
+        } message: { Text("Reacting ✅ completes the task this message is about.") }
         .onAppear { thread.isViewing = scenePhase == .active }
         .onDisappear { thread.isViewing = false }
         .onChange(of: scenePhase) { _, phase in thread.isViewing = phase == .active }
@@ -222,6 +239,51 @@ struct MessagesScreen: View {
         .accessibilityLabel(statusText.map { "Della, \($0)" } ?? "Della")
     }
     #endif
+
+    private var searchButton: some View {
+        Button { showSearch = true } label: { Image(systemName: "magnifyingglass") }
+            .accessibilityLabel("Search conversation")
+            .keyboardShortcut("f", modifiers: .command)
+    }
+
+    /// Pinned messages, like pinned items in Messages: collapsed to one line, tap to expand.
+    private var pinnedStrip: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button { withAnimation { showPinned.toggle() } } label: {
+                HStack {
+                    Label("Pinned (\(model.pinned.count))", systemImage: "pin.fill").font(.footnote.weight(.semibold))
+                    Spacer()
+                    Image(systemName: showPinned ? "chevron.up" : "chevron.down").font(.caption)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .frame(minHeight: 32)
+            if showPinned {
+                ForEach(model.pinned) { m in
+                    Button { Task { await jump(to: m.id) } } label: {
+                        Text(m.body).lineLimit(2).font(.footnote).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .buttonStyle(.plain)
+                    .contextMenu { Button("Unpin") { Task { await model.togglePin(m, app) } } }
+                }
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 6)
+        .background(.bar)
+    }
+
+    /// Scroll to a message, loading older pages if it isn't loaded yet (bounded).
+    private func jump(to id: String) async {
+        for _ in 0..<20 where !model.messages.contains(where: { $0.id == id }) && model.hasOlder {
+            await model.loadOlder(app)
+        }
+        guard model.messages.contains(where: { $0.id == id }) else { return }
+        follow = false
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        withAnimation { position.scrollTo(id: id, anchor: .center) }
+    }
 
     // MARK: messages
 
@@ -317,7 +379,12 @@ struct MessagesScreen: View {
                 MessageRow(message: m, live: model.live[m.id], tail: item.tail, delivered: item.delivered,
                            onConfirm: { Task { await model.confirm(m, app) } },
                            onDismiss: { Task { await model.dismiss(m, app) } },
-                           onRetry: { Task { await model.retry(assistant: m, app) } })
+                           onRetry: { Task { await model.retry(assistant: m, app) } },
+                           onReact: { r in
+                               if r == "check", m.refTaskId != nil { pendingCheck = m }  // confirm first
+                               else { Task { await model.react(m, r, app) } }
+                           },
+                           onPin: { Task { await model.togglePin(m, app) } })
             }
         }
         .padding(.top, item.header == nil ? item.topGap : 0)
@@ -511,6 +578,15 @@ struct MessageRow: View {
     let onConfirm: () -> Void
     let onDismiss: () -> Void
     let onRetry: () -> Void
+    var onReact: (String?) -> Void = { _ in }
+    var onPin: () -> Void = {}
+
+    static let tapbacks: [(String, String)] = [
+        ("heart", "❤️"), ("thumbs_up", "👍"), ("thumbs_down", "👎"), ("haha", "😂"), ("exclaim", "‼️"), ("question", "❓"),
+    ]
+    static func emoji(_ r: String) -> String {
+        r == "check" ? "✅" : tapbacks.first { $0.0 == r }?.1 ?? ""
+    }
 
     private var outgoing: Bool { message.role == "user" }
     private var text: String { live?.text ?? message.body }
@@ -563,8 +639,42 @@ struct MessageRow: View {
             #if os(macOS)
             .textSelection(.enabled)
             #endif
-            .contextMenu { Button("Copy") { copyToPasteboard(text) } }
+            .overlay(alignment: outgoing ? .topLeading : .topTrailing) { reactionBadge }
+            .contextMenu { menu }
             .accessibilityLabel(generating ? "Della, still writing: \(text)" : text)
+            .accessibilityValue(message.reaction.map { "Reacted \(Self.emoji($0))" } ?? "")
+    }
+
+    @ViewBuilder private var reactionBadge: some View {
+        if let r = message.reaction {
+            Text(Self.emoji(r)).font(.system(size: 14))
+                .padding(5)
+                .background(Circle().fill(Bubble.gray))
+                .overlay(Circle().stroke(Color.primary.opacity(0.08)))
+                .offset(x: outgoing ? -10 : 10, y: -12)
+                .accessibilityHidden(true)
+        }
+    }
+
+    @ViewBuilder private var menu: some View {
+        if !generating {
+            ControlGroup {
+                ForEach(Self.tapbacks, id: \.0) { t in
+                    Button(t.1) { onReact(message.reaction == t.0 ? nil : t.0) }
+                        .accessibilityLabel(t.0.replacingOccurrences(of: "_", with: " "))
+                }
+            }
+            if message.refTaskId != nil {
+                Button { onReact("check") } label: { Label("Mark task done ✅", systemImage: "checkmark.circle") }
+            }
+            if message.proposal != nil, message.proposalState == "proposed" {
+                Button { onReact("thumbs_up") } label: { Label("Confirm with 👍", systemImage: "hand.thumbsup") }
+            }
+            Button { onPin() } label: {
+                Label(message.pinned == true ? "Unpin" : "Pin", systemImage: message.pinned == true ? "pin.slash" : "pin")
+            }
+        }
+        Button { copyToPasteboard(text) } label: { Label("Copy", systemImage: "doc.on.doc") }
     }
 
     @ViewBuilder private var footer: some View {
@@ -611,5 +721,56 @@ struct TypingBubble: View {
         .onAppear { withAnimation(.linear(duration: 1.2).repeatForever(autoreverses: false)) { phase = .pi * 2 } }
         .accessibilityElement()
         .accessibilityLabel(stopping ? "Stopping" : "Della is typing")
+    }
+}
+
+
+/// Search the whole conversation (server-side, every page), like Messages search.
+struct ThreadSearchSheet: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    let onSelect: (MessageDTO) -> Void
+    @State private var query = ""
+    @State private var results: [MessageDTO] = []
+    @State private var searched = false
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if searched && results.isEmpty {
+                    Text("No messages match “\(query)”.").foregroundStyle(.secondary)
+                }
+                ForEach(results) { m in
+                    Button { onSelect(m) } label: {
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack {
+                                Text(m.role == "user" ? "You" : "Della").font(.subheadline.weight(.semibold))
+                                Spacer()
+                                if let d = DellaDates.parseInstant(m.createdAt) {
+                                    Text(d.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                            Text(m.body).font(.body).lineLimit(4).foregroundStyle(.primary)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .searchable(text: $query, prompt: "Search messages")
+            .navigationTitle("Search")
+            .inlineNavigationTitle()
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
+            .task(id: query) {
+                let q = query.trimmingCharacters(in: .whitespaces)
+                guard q.count >= 2, let api = app.api else { results = []; searched = false; return }
+                try? await Task.sleep(nanoseconds: 250_000_000)  // debounce typing
+                guard !Task.isCancelled else { return }
+                results = (try? await api.threadSearch(q)) ?? []
+                searched = true
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 480, minHeight: 520)
+        #endif
     }
 }

@@ -318,6 +318,7 @@ def _prefs_json(prefs: NotificationPreferences, home_tz: str) -> dict[str, Any]:
             "wrap_enabled": prefs.thread_wrap_enabled,
             "wrap_time": prefs.thread_wrap_time,
             "nudges_enabled": prefs.thread_nudges_enabled,
+            "weekly_enabled": prefs.thread_weekly_enabled,
         },
         "schedule_revision": prefs.schedule_revision,
         "version": prefs.version,

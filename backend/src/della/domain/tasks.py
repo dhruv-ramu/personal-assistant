@@ -91,6 +91,10 @@ def serialize(task: Task, scope: DomainScope, now: datetime, home_tz: str) -> di
         "series_id": str(task.series_id) if task.series_id else None,
         "occurrence_index": task.occurrence_index,
         "source": {"kind": task.source_kind, "ref": task.source_ref},
+        "project": task.project,
+        "parent_task_id": str(task.parent_task_id) if task.parent_task_id else None,
+        "is_habit": task.is_habit,
+        "location_reminder": task.location_reminder,
         "completed_at": task.completed_at.isoformat() if task.completed_at else None,
         "created_at": task.created_at.isoformat(),
         "updated_at": task.updated_at.isoformat(),
@@ -170,6 +174,10 @@ def create_task(
     notifications_muted: bool = False,
     due_source_text: str | None = None,
     recurrence: rec_mod.Recurrence | None = None,
+    project: str | None = None,
+    parent_task_id: uuid.UUID | None = None,
+    is_habit: bool = False,
+    location_reminder: dict[str, Any] | None = None,
 ) -> Task:
     title = title.strip()
     if not title:
@@ -195,9 +203,17 @@ def create_task(
         remind_at=remind_at,
         notifications_muted=notifications_muted,
         due_source_text=(due_source_text or None) and due_source_text[:500],
+        project=clean_project(project),
+        is_habit=is_habit,
+        location_reminder=check_location(location_reminder),
+    )
+    task.parent_task_id = check_parent(
+        session, actor.owner_id, scope, parent_task_id, child_id=None, domain_id=task.domain_id
     )
     _apply_due(task, due)
     _set_recurrence(task, recurrence, due)
+    if task.is_habit and not task.recurrence:
+        raise ValidationFailed("A habit needs a repeat schedule.", code="habit_needs_repeat")
     session.add(task)
     session.flush()
     _event(session, task, actor, now, "created", None, {"due": due_json(due), "priority": priority})
@@ -217,6 +233,68 @@ def create_task(
         metadata={"domain": domain, "source_kind": source_kind},
     )
     return task
+
+
+def clean_project(value: Any) -> str | None:
+    if value is None:
+        return None
+    p = " ".join(str(value).split())[:80]
+    return p or None
+
+
+def check_location(value: Any) -> dict[str, Any] | None:
+    """{label, latitude, longitude, radius_m 50-2000, on: arrive|leave}. Fires on the iPhone only
+    (on-device geofence); the server stores it so every device shows and syncs it."""
+    if value is None:
+        return None
+    try:
+        lat, lon = float(value["latitude"]), float(value["longitude"])
+        radius = int(value.get("radius_m", 150))
+        on = value.get("on", "arrive")
+        label = " ".join(str(value["label"]).split())[:120]
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValidationFailed("Location reminder is incomplete.", code="invalid_location") from exc
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180) or not 50 <= radius <= 2000:
+        raise ValidationFailed("Location reminder is out of range.", code="invalid_location")
+    if on not in ("arrive", "leave") or not label:
+        raise ValidationFailed(
+            "Location reminder needs a place and arrive/leave.", code="invalid_location"
+        )
+    return {
+        "label": label,
+        "latitude": round(lat, 6),
+        "longitude": round(lon, 6),
+        "radius_m": radius,
+        "on": on,
+    }
+
+
+def check_parent(
+    session: Session,
+    owner_id: uuid.UUID,
+    scope: DomainScope,
+    parent_id: uuid.UUID | None,
+    *,
+    child_id: uuid.UUID | None,
+    domain_id: uuid.UUID,
+) -> uuid.UUID | None:
+    """One level of subtasks: the parent must be a top-level task in the same domain."""
+    if parent_id is None:
+        return None
+    if child_id is not None and parent_id == child_id:
+        raise ValidationFailed("A task can't be its own subtask.", code="invalid_parent")
+    parent = get_task(session, owner_id, scope, parent_id)
+    if parent.parent_task_id is not None:
+        raise ValidationFailed("Subtasks can't have subtasks.", code="invalid_parent")
+    if parent.domain_id != domain_id:
+        raise ValidationFailed("A subtask must be in its parent's area.", code="invalid_parent")
+    if child_id is not None and session.scalar(
+        select(Task.id).where(Task.parent_task_id == child_id, Task.deleted_at.is_(None)).limit(1)
+    ):
+        raise ValidationFailed(
+            "A task with subtasks can't become a subtask.", code="invalid_parent"
+        )
+    return parent.id
 
 
 def _check_reminder_fields(policy: str | None, remind_at: datetime | None, now: datetime) -> None:
@@ -310,6 +388,25 @@ def update_task(
         if f in changes:
             diff[f] = True
             setattr(task, f, changes[f])
+    if "project" in changes:
+        diff["project"] = True
+        task.project = clean_project(changes["project"])
+    if "location_reminder" in changes:
+        diff["location_reminder"] = True
+        task.location_reminder = check_location(changes["location_reminder"])
+    if "parent_task_id" in changes:
+        diff["parent_task_id"] = True
+        task.parent_task_id = check_parent(
+            session,
+            actor.owner_id,
+            scope,
+            changes["parent_task_id"],
+            child_id=task.id,
+            domain_id=task.domain_id,
+        )
+    if "is_habit" in changes:
+        diff["is_habit"] = True
+        task.is_habit = bool(changes["is_habit"])
     if "state" in changes:
         if changes["state"] not in SETTABLE_STATES:
             raise ValidationFailed(
@@ -325,6 +422,8 @@ def update_task(
         _set_recurrence(task, changes["recurrence"], due_of(task))
     elif task.recurrence and task.due_kind == "none":
         raise ValidationFailed("A repeating task needs a due date.", code="invalid_recurrence")
+    if task.is_habit and not task.recurrence:
+        raise ValidationFailed("A habit needs a repeat schedule.", code="habit_needs_repeat")
     task.version += 1
     task.updated_at = now
     _event(session, task, actor, now, "updated", before, diff)
@@ -451,7 +550,11 @@ def _spawn_next_occurrence(
         reminders=cfg,
         reminder_policy=task.reminder_policy,
         notifications_muted=task.notifications_muted,
+        project=task.project,
+        parent_task_id=task.parent_task_id,
+        location_reminder=task.location_reminder,
     )
+    child.is_habit = task.is_habit
     child.recurrence = task.recurrence
     child.series_id = task.series_id
     child.occurrence_index = (task.occurrence_index or 0) + 1
@@ -512,8 +615,14 @@ def list_tasks(
     min_priority: int | None = None,
     due_from: date | None = None,
     due_to: date | None = None,
+    project: str | None = None,
+    parent: uuid.UUID | None = None,
 ) -> tuple[list[Task], str | None]:
     stmt = _scoped(scope, owner_id)
+    if project is not None:
+        stmt = stmt.where(Task.project == clean_project(project))
+    if parent is not None:
+        stmt = stmt.where(Task.parent_task_id == parent)
     if domain is not None:
         stmt = stmt.where(Task.domain_id == scope.require(domain))
     if state is not None:
@@ -591,6 +700,28 @@ def list_tasks(
 
 _UNDATED = datetime(9999, 12, 31, 23, 59, 59, tzinfo=UTC)
 _END_OF_DAY = timedelta(hours=23, minutes=59, seconds=59)
+
+
+def subtasks(session: Session, scope: DomainScope, task: Task) -> list[Task]:
+    rows = session.scalars(
+        _scoped(scope, task.owner_id).where(Task.parent_task_id == task.id)
+    ).all()
+    return sorted(rows, key=lambda t: (t.state == "completed", t.created_at))
+
+
+def projects(session: Session, owner_id: uuid.UUID, scope: DomainScope) -> list[dict[str, Any]]:
+    rows = session.execute(
+        _scoped(scope, owner_id)
+        .with_only_columns(
+            Task.project,
+            func.count().filter(Task.state.in_(tuple(OPEN_STATES))),
+            func.count(),
+        )
+        .where(Task.project.is_not(None))
+        .group_by(Task.project)
+        .order_by(Task.project)
+    ).all()
+    return [{"name": n, "open": o, "total": t} for n, o, t in rows]
 
 
 def _deadline_expr(home_tz: str) -> Any:

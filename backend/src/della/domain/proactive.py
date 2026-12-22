@@ -51,6 +51,11 @@ class Prefs:
     wrap_enabled: bool = False
     wrap_time: str = "20:00"
     nudges_enabled: bool = True
+    weekly_enabled: bool = True
+
+
+WEEKLY_WEEKDAY = 6  # Sunday
+WEEKLY_TIME = "18:00"
 
 
 def _prefs(row: NotificationPreferences | None) -> Prefs:
@@ -62,6 +67,7 @@ def _prefs(row: NotificationPreferences | None) -> Prefs:
         row.thread_wrap_enabled,
         row.thread_wrap_time,
         row.thread_nudges_enabled,
+        row.thread_weekly_enabled,
     )
 
 
@@ -129,6 +135,22 @@ def _run_owner(
         )
     if prefs.nudges_enabled:
         n += _nudges(session, owner.id, scope, tasks, now, tz, today)
+    if (
+        prefs.weekly_enabled
+        and today.weekday() == WEEKLY_WEEKDAY
+        and _due_now(now, today, WEEKLY_TIME, tz)
+    ):
+        year, week, _ = today.isocalendar()
+        n += _post(
+            session,
+            owner.id,
+            scope,
+            "weekly",
+            f"weekly:{year}-W{week:02d}",
+            today,
+            now,
+            weekly_text(tasks, now, tz, today),
+        )
     return n
 
 
@@ -146,6 +168,7 @@ def _post(
     local_date: date,
     now: datetime,
     body: str,
+    ref_task_id: uuid.UUID | None = None,
 ) -> int:
     post_id = session.scalar(
         insert(ProactivePost)
@@ -165,6 +188,7 @@ def _post(
     msg = chat.post_assistant_message(
         session, owner_id=owner_id, scope=scope, body=body, provider=PROVIDER, now=now
     )
+    msg.ref_task_id = ref_task_id  # lets a ✅ tapback complete the task from the thread
     post = session.get(ProactivePost, post_id)
     assert post is not None
     post.message_id = msg.id
@@ -269,6 +293,43 @@ def wrap_text(tasks: list[Task], now: datetime, tz: str, today: date) -> str:
     return "\n".join(lines)
 
 
+def weekly_text(tasks: list[Task], now: datetime, tz: str, today: date) -> str:
+    start = today - timedelta(days=6)
+    done = [
+        t
+        for t in tasks
+        if t.completed_at is not None
+        and start <= t.completed_at.astimezone(zone(tz)).date() <= today
+    ]
+    open_tasks = [t for t in tasks if _open(t)]
+    slipped = sorted(
+        (t for t in open_tasks if is_overdue(due_of(t), now, tz, open_task=True)), key=_sort_key
+    )
+    ahead = sorted(
+        (
+            t
+            for t in open_tasks
+            if (d := _local_date(t, tz)) is not None and today < d <= today + timedelta(days=7)
+        ),
+        key=_sort_key,
+    )
+    lines = ["Your week in review."]
+    lines.append(
+        f"Done ({len(done)}): {_list(done, tz, today)}."
+        if done
+        else "Nothing was marked done this week."
+    )
+    if slipped:
+        lines.append(f"Slipped ({len(slipped)}): {_list(slipped, tz, today)}.")
+    if ahead:
+        top = sorted(ahead, key=lambda t: (-t.priority, _sort_key(t)))[:3]
+        lines.append(f"Next week: {len(ahead)} due. Start with {_list(top, tz, today)}.")
+    else:
+        lines.append("Nothing is due next week yet.")
+    lines.append("Want to reschedule anything? Just say what and when.")
+    return "\n".join(lines)
+
+
 def _nudges(
     session: Session,
     owner_id: uuid.UUID,
@@ -307,7 +368,10 @@ def _nudges(
             break
         assert t.due_at is not None
         clock = t.due_at.astimezone(zone(tz)).strftime("%I:%M %p").lstrip("0")
-        body = f"“{t.title}” was due at {clock}. Is it done, or should we find a new time?"
+        body = (
+            f"“{t.title}” was due at {clock}. Is it done, or should we find a new time? "
+            "(React ✅ to mark it done.)"
+        )
         n += _post(
             session,
             owner_id,
@@ -317,5 +381,6 @@ def _nudges(
             today,
             now,
             body,
+            ref_task_id=t.id,
         )
     return n

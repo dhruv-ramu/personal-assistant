@@ -14,12 +14,16 @@ Done items are listed in `docs/plan.md` and the ADRs; this file keeps only what 
 - [ ] Mac UI test needs Touch ID approval for UI automation when macOS asks.
 
 ## Buildable without new accounts (ideas, not commitments)
-- [ ] Thread search and pinned messages
-- [ ] Reactions that act (👍 confirm, ⏰ snooze) with owner confirmation
-- [ ] Natural-language task edits in chat ("push it to Friday") as confirmable proposals
-- [ ] Projects/subtasks; location reminders (on-device); habits
-- [ ] Mac global hotkey "Ask Della"; Services menu; Live Activity; Apple Watch target
-- [ ] Weekly review message
+- [ ] Apple Watch target (owner said not now)
+- [ ] Location reminders on the Mac (iPhone-only today: macOS has no location notification trigger)
+
+## Done 2026-12-22 (ADR-0009)
+- [x] Thread search, pins, tapbacks that act (👍 confirm, ✅ complete)
+- [x] Natural-language task edits as confirmable proposals (version-pinned)
+- [x] Weekly review message
+- [x] Projects, subtasks, habits with streaks, location reminders (on-device)
+- [x] Mac global hotkey + capture panel, Services menu
+- [x] iPhone Live Activity; 7 more Siri phrases
 
 ## Done this session (for traceability)
 - [x] B13 fault-injection tests (tests/integration/test_fault_injection.py)

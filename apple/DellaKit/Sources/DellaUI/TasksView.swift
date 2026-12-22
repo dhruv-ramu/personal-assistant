@@ -12,6 +12,8 @@ final class TasksViewModel {
     }
     var filter: Filter = .all
     var search = ""
+    var project: String?
+    var projects: [ProjectDTO] = []
     var state: LoadState<[TaskDTO]> = .idle
     var showEditor = false
 
@@ -58,6 +60,7 @@ final class TasksViewModel {
     }
 
     func visible(_ tasks: [TaskDTO]) -> [TaskDTO] {
+        let tasks = project.map { p in tasks.filter { $0.project == p } } ?? tasks
         let q = search.trimmingCharacters(in: .whitespaces).lowercased()
         return q.isEmpty ? tasks : tasks.filter { $0.title.lowercased().contains(q) || ($0.detail ?? "").lowercased().contains(q) }
     }
@@ -116,7 +119,20 @@ struct TasksView: View {
                     Button { model.showEditor = true } label: { Image(systemName: "plus") }
                         .accessibilityLabel("Add task")
                 }
+                if !model.projects.isEmpty {
+                    ToolbarItem(placement: .secondaryAction) {
+                        Menu {
+                            Button("All projects") { model.project = nil }
+                            ForEach(model.projects) { p in
+                                Button { model.project = p.name } label: {
+                                    Label("\(p.name) (\(p.open))", systemImage: model.project == p.name ? "checkmark" : "folder")
+                                }
+                            }
+                        } label: { Label(model.project ?? "Projects", systemImage: "folder") }
+                    }
+                }
             }
+            .task(id: app.reminders.changeToken) { model.projects = (try? await app.api?.projects()) ?? [] }
             .sheet(isPresented: $model.showEditor, onDismiss: { Task { await model.load(app) } }) { TaskEditorView(existing: nil) }
             .task(id: "\(model.filter.rawValue)-\(app.reminders.changeToken)") { await model.load(app) }
             .refreshable { await app.reminders.sync(reason: "pull"); await model.load(app) }
@@ -143,6 +159,7 @@ struct TasksView: View {
                                 VStack(alignment: .leading, spacing: Theme.Space.xs) {
                                     PriorityTaskCard(task: t, homeTimeZone: app.homeTimeZone) { Task { await model.toggle(t, app) } }
                                     ReminderSummaryLine(task: t, homeTimeZone: app.homeTimeZone)
+                                    TaskTagsLine(task: t, all: tasks)
                                 }
                             }
                         }
@@ -207,6 +224,7 @@ struct TaskDetailView: View {
     @State private var error: DellaError?
     @State private var busy = false
     @State private var editing = false
+    @State private var addingSubtask = false
 
     var body: some View {
         Group {
@@ -230,6 +248,9 @@ struct TaskDetailView: View {
         .sheet(isPresented: $editing, onDismiss: { Task { await load() } }) {
             if case .loaded(let t) = state { TaskEditorView(existing: t) }
         }
+        .sheet(isPresented: $addingSubtask, onDismiss: { Task { await load() } }) {
+            TaskEditorView(existing: nil, parentTaskId: taskId)
+        }
         .task(id: app.reminders.changeToken) { await load() }
     }
 
@@ -252,6 +273,36 @@ struct TaskDetailView: View {
                 LabeledContent("Version", value: String(t.version))
             }
             remindersSection(t)
+            if t.project != nil || t.isHabit == true || t.locationReminder != nil {
+                Section("Organize") {
+                    if let p = t.project { LabeledContent("Project", value: p) }
+                    if t.isHabit == true { Label("Habit", systemImage: "flame") }
+                    if let l = t.locationReminder {
+                        LabeledContent(l.on == "arrive" ? "When I arrive at" : "When I leave", value: l.label)
+                    }
+                }
+            }
+            if t.parentTaskId == nil {
+                Section("Subtasks") {
+                    ForEach(t.subtasks ?? []) { s in
+                        HStack {
+                            Button { Task { await toggleSub(s) } } label: {
+                                Image(systemName: s.isOpen ? "circle" : "checkmark.circle.fill")
+                                    .foregroundStyle(s.isOpen ? Color.secondary : Theme.accent)
+                            }
+                            .buttonStyle(.borderless)
+                            .frame(minWidth: Theme.minTapTarget, minHeight: Theme.minTapTarget)
+                            .accessibilityLabel(s.isOpen ? "Mark \(s.title) complete" : "Reopen \(s.title)")
+                            Text(s.title).strikethrough(!s.isOpen).foregroundStyle(s.isOpen ? .primary : .secondary)
+                        }
+                    }
+                    if t.isOpen {
+                        Button { addingSubtask = true } label: { Label("Add subtask", systemImage: "plus") }
+                            .frame(minHeight: Theme.minTapTarget)
+                            .accessibilityIdentifier("task.addSubtask")
+                    }
+                }
+            }
             if let r = t.recurrence {
                 Section("Repeat") {
                     LabeledContent("Repeats", value: r.description ?? r.freq.capitalized)
@@ -350,6 +401,16 @@ struct TaskDetailView: View {
         }
         await load()
     }
+
+    private func toggleSub(_ s: TaskDTO) async {
+        if s.isOpen {
+            _ = await app.reminders.complete(s)
+        } else if let api = app.api {
+            _ = try? await api.reopenTask(id: s.id, version: s.version, reason: "Reopened from parent task")
+            await app.reminders.sync(reason: "task_reopened")
+        }
+        await load()
+    }
 }
 
 extension String {
@@ -377,6 +438,12 @@ final class TaskEditorModel {
     var repeatEnd = "never"    // never | count | until
     var repeatCount = 5
     var repeatUntil = Date.now.addingTimeInterval(86_400 * 60)
+    // Organize: project, subtask parent, habit, location reminder.
+    var project = ""
+    var parentTaskId: String?
+    var isHabit = false
+    var location: LocationReminderDTO?
+    var knownProjects: [ProjectDTO] = []
     var policies: [ReminderPolicyDTO] = []
     var preview: ReminderPreviewDTO?
     var previewError: String?
@@ -390,6 +457,7 @@ final class TaskEditorModel {
         guard let t else { return }
         title = t.title; detail = t.detail ?? ""; priority = t.priority; domain = t.domain ?? "personal"
         policy = t.reminderPolicy ?? "default"
+        project = t.project ?? ""; parentTaskId = t.parentTaskId; isHabit = t.isHabit ?? false; location = t.locationReminder
         if let r = t.recurrence {
             repeatFreq = r.freq; repeatInterval = r.interval; repeatWeekdays = Set(r.weekdays); monthDayRule = r.monthDayRule
             if let c = r.count { repeatEnd = "count"; repeatCount = c }
@@ -447,6 +515,7 @@ final class TaskEditorModel {
 
     func loadPolicies(_ app: AppModel) async {
         policies = (try? await app.api?.reminderPolicies()) ?? []
+        knownProjects = (try? await app.api?.projects()) ?? []
     }
 
     func refreshPreview(_ app: AppModel) async {
@@ -464,7 +533,13 @@ final class TaskEditorModel {
     var request: TaskCreateRequest {
         TaskCreateRequest(title: title.trimmingCharacters(in: .whitespaces), detail: detail.isEmpty ? nil : detail,
                           priority: priority, due: due, securityDomain: domain, reminderPolicy: policySlug,
-                          recurrence: recurrence)
+                          recurrence: recurrence, project: cleanProject, parentTaskId: parentTaskId,
+                          isHabit: recurrence != nil && isHabit, locationReminder: location)
+    }
+
+    var cleanProject: String? {
+        let p = project.trimmingCharacters(in: .whitespaces)
+        return p.isEmpty ? nil : p
     }
 
     var canSave: Bool { !saving && !title.trimmingCharacters(in: .whitespaces).isEmpty && (previewError == nil || previewError?.hasPrefix("Reminder times will") == true) }
@@ -474,7 +549,10 @@ struct TaskEditorView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     let existing: TaskDTO?
+    /// Set when adding a subtask from a task's detail screen.
+    var parentTaskId: String? = nil
     @State private var model = TaskEditorModel()
+    @State private var pickingPlace = false
 
     private static let zones = ["America/Los_Angeles", "Asia/Kolkata", "America/New_York", "Europe/London", "UTC"]
 
@@ -528,6 +606,8 @@ struct TaskEditorView: View {
                     }
                 }
                 if model.dueMode != .none { repeatSection }
+                organizeSection
+                locationSection
                 if let e = model.error { Section { ErrorBanner(e.userMessage) { Task { await save() } } } }
             }
             .macGroupedForm()
@@ -543,12 +623,65 @@ struct TaskEditorView: View {
             }
             .task {
                 model.populate(from: existing, homeTZ: app.me?.homeTimezone ?? TimeZone.current.identifier)
+                if existing == nil, let parentTaskId { model.parentTaskId = parentTaskId }
                 await model.loadPolicies(app)
+            }
+            .sheet(isPresented: $pickingPlace) {
+                LocationPickerView { place in
+                    model.location = place
+                    pickingPlace = false
+                    #if os(iOS)
+                    Task { await LocationAccess.shared.requestIfNeeded() }
+                    #endif
+                }
             }
             .task(id: previewKey) {
                 try? await Task.sleep(for: .milliseconds(300))  // debounce typing/scrolling
                 await model.refreshPreview(app)
             }
+        }
+    }
+
+    @ViewBuilder private var organizeSection: some View {
+        Section {
+            HStack {
+                TextField("Project (optional)", text: $model.project)
+                    .accessibilityIdentifier("editor.project")
+                if !model.knownProjects.isEmpty {
+                    Menu {
+                        ForEach(model.knownProjects) { p in Button(p.name) { model.project = p.name } }
+                    } label: { Image(systemName: "folder") }
+                        .accessibilityLabel("Choose an existing project")
+                }
+            }
+            if model.parentTaskId != nil {
+                Label("Subtask", systemImage: "arrow.turn.down.right").foregroundStyle(.secondary)
+            }
+            if model.recurrence != nil {
+                Toggle("Track as a habit", isOn: $model.isHabit)
+                    .accessibilityIdentifier("editor.habit")
+            }
+        } header: { Text("Organize") } footer: {
+            if model.recurrence != nil { Text("Habits show a streak on Today: each on-time completion adds a day; a missed day resets it.") }
+        }
+    }
+
+    @ViewBuilder private var locationSection: some View {
+        Section {
+            if let loc = model.location {
+                LabeledContent("Place", value: loc.label)
+                Picker("Remind me when I", selection: Binding(
+                    get: { loc.on }, set: { model.location?.on = $0 })) {
+                    Text("Arrive").tag("arrive"); Text("Leave").tag("leave")
+                }
+                Button("Remove place", role: .destructive) { model.location = nil }
+            } else {
+                Button { pickingPlace = true } label: { Label("Remind me at a place…", systemImage: "mappin.and.ellipse") }
+                    .frame(minHeight: Theme.minTapTarget)
+                    .accessibilityIdentifier("editor.location")
+            }
+        } header: { Text("Location") } footer: {
+            Text("Alerts on your iPhone when you arrive or leave. Your location stays on the phone; only the place you pick is saved.")
         }
     }
 
@@ -636,9 +769,15 @@ struct TaskEditorView: View {
             if let t = existing {
                 let r = model.request
                 _ = try await api.updateTask(id: t.id, version: t.version,
-                                             TaskPatchRequest(title: r.title, detail: r.detail, priority: r.priority, due: r.due,
-                                                              securityDomain: r.securityDomain, reminderPolicy: r.reminderPolicy ?? t.reminderPolicy,
-                                                              recurrence: recurrenceChange(from: t)))
+                                             {
+                                                 var p = TaskPatchRequest(title: r.title, detail: r.detail, priority: r.priority, due: r.due,
+                                                                          securityDomain: r.securityDomain, reminderPolicy: r.reminderPolicy ?? t.reminderPolicy,
+                                                                          recurrence: recurrenceChange(from: t))
+                                                 p.project = .some(model.cleanProject)
+                                                 p.locationReminder = .some(model.location)
+                                                 p.isHabit = model.recurrence != nil && model.isHabit
+                                                 return p
+                                             }())
                 // If-Match makes a retried edit safe: a replay after success is a visible conflict.
             } else {
                 _ = try await api.createTask(model.request, idempotencyKey: "ios:\(model.clientId.uuidString.lowercased())")
@@ -670,5 +809,24 @@ extension TaskEditorView {
 struct Tasks_Previews: PreviewProvider {
     static var previews: some View {
         TasksView().environment(AppModel.demo())
+    }
+}
+
+
+/// Project, subtask-of, habit and place tags under a task row.
+struct TaskTagsLine: View {
+    let task: TaskDTO
+    let all: [TaskDTO]
+    var body: some View {
+        let parent = task.parentTaskId.flatMap { id in all.first { $0.id == id }?.title }
+        if task.project != nil || parent != nil || task.isHabit == true || task.locationReminder != nil {
+            HStack(spacing: 8) {
+                if let p = task.project { Label(p, systemImage: "folder") }
+                if let parent { Label("in \(parent)", systemImage: "arrow.turn.down.right") }
+                if task.isHabit == true { Label("Habit", systemImage: "flame") }
+                if let l = task.locationReminder { Label(l.label, systemImage: "mappin") }
+            }
+            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        }
     }
 }

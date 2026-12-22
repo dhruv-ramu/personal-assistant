@@ -11,15 +11,20 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Header, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from della.api.deps import Auth, Ctx, IdemKey, IfMatch, envelope, mutate
+from della.api.deps import Auth, Ctx, IdemKey, IfMatch, actor_of, envelope, mutate
 from della.api.schemas import ConversationCreateIn, ConversationPatchIn, TurnIn
 from della.auth.deps import authenticate, parse_bearer
 from della.core.errors import AppError, ValidationFailed
 from della.db import transaction
 from della.domain import chat as svc
+from della.domain import tasks as task_svc
+from della.llm import tools
+from della.models import Task
+from della.reminders.service import ReminderConfig
 
 router = APIRouter(prefix="/v1/chat", tags=["chat"])
 
@@ -137,6 +142,116 @@ def thread_messages(
         return envelope(
             [svc.serialize_message(m, p.scope, atts.get(m.id)) for m in rows], next_cursor=cursor
         )
+
+
+@router.get("/thread/search")
+def thread_search(
+    p: Auth,
+    ctx: Ctx,
+    q: str = Query(min_length=1, max_length=200),
+    limit: int = Query(30, ge=1, le=100),
+) -> Any:
+    with transaction(ctx.factory) as s:
+        rows = svc.search_thread(s, owner_id=p.owner_id, scope=p.scope, q=q, limit=limit)
+        return envelope([svc.serialize_message(m, p.scope) for m in rows])
+
+
+@router.get("/thread/pinned")
+def thread_pinned(p: Auth, ctx: Ctx) -> Any:
+    with transaction(ctx.factory) as s:
+        rows = svc.pinned_messages(s, owner_id=p.owner_id, scope=p.scope)
+        return envelope([svc.serialize_message(m, p.scope) for m in rows])
+
+
+class PinIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    pinned: bool
+
+
+class ReactionIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reaction: str | None = Field(default=None, max_length=16)
+
+
+@router.post("/messages/{message_id}/pin")
+def pin_message(
+    message_id: uuid.UUID, body: PinIn, p: Auth, ctx: Ctx, idempotency_key: IdemKey = None
+) -> Any:
+    def fn(s: Session) -> tuple[int, dict[str, Any]]:
+        m = svc.set_pin(
+            s,
+            owner_id=p.owner_id,
+            scope=p.scope,
+            message_id=message_id,
+            pinned=body.pinned,
+            now=ctx.clock.now(),
+        )
+        return 200, svc.serialize_message(m, p.scope)
+
+    return mutate(
+        ctx,
+        p,
+        scope=f"pin:{message_id}",
+        key=idempotency_key,
+        required=False,
+        payload=body.model_dump(),
+        fn=fn,
+    )
+
+
+@router.post("/messages/{message_id}/reaction")
+def react(
+    message_id: uuid.UUID, body: ReactionIn, p: Auth, ctx: Ctx, idempotency_key: IdemKey = None
+) -> Any:
+    """Tapback on a message. Two act, both as explicit owner actions:
+    👍 on an open proposal confirms it (same tool path as the Confirm button);
+    ✅ on a message linked to a task (e.g. an overdue nudge) completes that task."""
+
+    def fn(s: Session) -> tuple[int, dict[str, Any]]:
+        now = ctx.clock.now()
+        m = svc.set_reaction(
+            s, owner_id=p.owner_id, scope=p.scope, message_id=message_id, reaction=body.reaction
+        )
+        effect: dict[str, Any] | None = None
+        if body.reaction == "thumbs_up" and m.proposal_json and m.proposal_state == "proposed":
+            r = tools.confirm_proposal(
+                s,
+                actor=actor_of(p),
+                scope=p.scope,
+                now=now,
+                message_id=m.id,
+                reminders=ReminderConfig.from_settings(ctx.settings),
+            )
+            effect = {"kind": "proposal_confirmed", "tool": r.tool, **r.data}
+        elif body.reaction == "check" and m.ref_task_id is not None:
+            task = s.get(Task, m.ref_task_id)
+            if task is not None and task.state not in ("completed", "cancelled"):
+                done = task_svc.complete_task(
+                    s,
+                    actor=actor_of(p),
+                    scope=p.scope,
+                    now=now,
+                    task_id=task.id,
+                    expected_version=task.version,
+                    note=None,
+                    reminders=ReminderConfig.from_settings(ctx.settings),
+                )
+                effect = {
+                    "kind": "task_completed",
+                    "task": task_svc.serialize(done, p.scope, now, p.home_timezone),
+                }
+        s.flush()  # keep the confirmed/completed state (a refresh here would discard it)
+        return 200, {"message": svc.serialize_message(m, p.scope), "effect": effect}
+
+    return mutate(
+        ctx,
+        p,
+        scope=f"react:{message_id}",
+        key=idempotency_key,
+        required=False,
+        payload=body.model_dump(),
+        fn=fn,
+    )
 
 
 @router.get("/conversations/{conversation_id}/messages")

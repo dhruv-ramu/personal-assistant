@@ -15,10 +15,17 @@ from sqlalchemy.orm import Session
 
 from della.audit import log as audit
 from della.core.errors import Conflict, NotFound, ValidationFailed
+from della.domain import recurrence as rec_mod
 from della.domain import tasks as task_svc
 from della.domain.dates import NO_DUE, Due, make_date_due, make_datetime_due
 from della.domain.domains import DomainScope
-from della.llm.contracts import MODEL_OUTPUT, DueSpec, MemoryProposal, TaskProposal
+from della.llm.contracts import (
+    MODEL_OUTPUT,
+    DueSpec,
+    MemoryProposal,
+    TaskProposal,
+    TaskUpdateProposal,
+)
 from della.models import Memory, Message
 from della.reminders.service import ReminderConfig, reminder_summary
 
@@ -98,6 +105,8 @@ def confirm_proposal(
                 }
             },
         )
+    elif isinstance(proposal, TaskUpdateProposal):
+        result = _apply_task_update(session, actor, scope, now, proposal, reminders)
     elif isinstance(proposal, MemoryProposal):
         mem = Memory(
             owner_id=actor.owner_id,
@@ -152,3 +161,71 @@ def dismiss_proposal(
     if msg.proposal_state != "proposed":
         raise Conflict(f"Proposal is already {msg.proposal_state}.", code="proposal_closed")
     msg.proposal_state = "dismissed"
+
+
+def _apply_task_update(
+    session: Session,
+    actor: task_svc.Actor,
+    scope: DomainScope,
+    now: datetime,
+    p: TaskUpdateProposal,
+    reminders: ReminderConfig,
+) -> ToolResult:
+    """Apply a confirmed task change at the version the owner saw (else 409, never overwrite)."""
+    task_id = uuid.UUID(p.task_id)
+    c = p.changes
+    if c.mark_done:
+        task = task_svc.complete_task(
+            session,
+            actor=actor,
+            scope=scope,
+            now=now,
+            task_id=task_id,
+            expected_version=p.task_version,
+            note=None,
+            reminders=reminders,
+        )
+    else:
+        changes: dict[str, Any] = {}
+        if c.title:
+            changes["title"] = c.title
+        if c.priority is not None:
+            changes["priority"] = c.priority
+        if c.due is not None:
+            changes["due"] = due_from_spec(c.due)
+        if c.repeat is not None:
+            if c.repeat == "none":
+                changes["recurrence"] = None
+            else:
+                current = task_svc.get_task(session, actor.owner_id, scope, task_id)
+                due = changes.get("due") or task_svc.due_of(current)
+                first = task_svc.occurrence_date(due)
+                if first is None:
+                    raise ValidationFailed(
+                        "A repeating task needs a due date.", code="invalid_recurrence"
+                    )
+                changes["recurrence"] = rec_mod.validate(
+                    c.repeat, c.repeat_interval, [], "last_day", None, None, first
+                )
+        task = task_svc.update_task(
+            session,
+            actor=actor,
+            scope=scope,
+            now=now,
+            task_id=task_id,
+            expected_version=p.task_version,
+            changes=changes,
+            reminders=reminders,
+        )
+    return ToolResult(
+        "ok",
+        "update_internal_task",
+        [str(task.id)],
+        {
+            "task": {
+                **task_svc.serialize(task, scope, now, actor.home_timezone),
+                "reminder_summary": reminder_summary(session, task, now),
+                "reminders": task_svc.reminders(session, task.id),
+            }
+        },
+    )

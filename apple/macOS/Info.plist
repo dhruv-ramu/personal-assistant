@@ -33,5 +33,40 @@
 	<string>Della shows your next meetings from calendars on this Mac. Events stay on the Mac.</string>
 	<key>NSContactsUsageDescription</key>
 	<string>Della shows upcoming birthdays from your contacts. Contacts stay on this Mac.</string>
+	<key>NSServices</key>
+	<array>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>default</key>
+				<string>Send to Della</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>sendToDella</string>
+			<key>NSPortName</key>
+			<string>Della</string>
+			<key>NSSendTypes</key>
+			<array>
+				<string>public.utf8-plain-text</string>
+				<string>NSStringPboardType</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>default</key>
+				<string>Add as Della Task</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>addDellaTask</string>
+			<key>NSPortName</key>
+			<string>Della</string>
+			<key>NSSendTypes</key>
+			<array>
+				<string>public.utf8-plain-text</string>
+				<string>NSStringPboardType</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>

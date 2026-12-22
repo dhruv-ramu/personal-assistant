@@ -276,18 +276,18 @@ public struct ActionProposalCard: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.s) {
-            Label(proposal.type == "task_proposal" ? "Task proposal" : "Memory proposal",
-                  systemImage: proposal.type == "task_proposal" ? "checklist" : "brain")
+            Label(kindLabel.0, systemImage: kindLabel.1)
                 .font(.caption.bold()).foregroundStyle(Theme.accent)
-            if let title = proposal.title { Text(title).font(.headline) }
+            if let title = proposal.title ?? proposal.taskTitle { Text(title).font(.headline) }
             if proposal.type == "task_proposal" { taskDetails }
+            if isUpdate { updateDetails }
             if let s = proposal.subject, let o = proposal.object { Text("\(s) — \(o)").font(.subheadline) }
             switch state {
             case "proposed":
                 HStack {
-                    Button(proposal.type == "task_proposal" ? "Create task" : "Save", action: onConfirm)
+                    Button(confirmTitle, action: onConfirm)
                         .buttonStyle(.borderedProminent).tint(Theme.accent)
-                        .accessibilityIdentifier("confirm:\(proposal.title ?? proposal.subject ?? "")")
+                        .accessibilityIdentifier("confirm:\(proposal.title ?? proposal.taskTitle ?? proposal.subject ?? "")")
                     Button("Cancel", action: onDismiss).buttonStyle(.bordered)
                 }
                 .frame(minHeight: Theme.minTapTarget)
@@ -312,6 +312,54 @@ public struct ActionProposalCard: View {
             preview = try? await api.previewReminders(ReminderPreviewRequest(due: due, priority: proposal.priority ?? 2,
                                                                              reminderPolicy: proposal.reminderPolicy))
         }
+    }
+
+    private var isUpdate: Bool { proposal.type == "task_update_proposal" }
+
+    private var kindLabel: (String, String) {
+        switch proposal.type {
+        case "task_proposal": ("Task proposal", "checklist")
+        case "task_update_proposal": ("Change to a task", "pencil.and.list.clipboard")
+        default: ("Memory proposal", "brain")
+        }
+    }
+
+    private var confirmTitle: String {
+        switch proposal.type {
+        case "task_proposal": "Create task"
+        case "task_update_proposal": proposal.changes?.markDone == true ? "Mark done" : "Update task"
+        default: "Save"
+        }
+    }
+
+    /// Before → after for each proposed change, so nothing changes without the owner seeing it.
+    @ViewBuilder private var updateDetails: some View {
+        if let c = proposal.changes {
+            VStack(alignment: .leading, spacing: 4) {
+                if c.markDone == true { Text("Mark as done").font(.subheadline) }
+                if let t = c.title { change("Title", from: proposal.taskTitle, to: t) }
+                if let d = c.due {
+                    change("Due", from: proposal.before?["due"],
+                           to: DellaDates.fullDueLabel(d, homeTimeZone: app.homeTimeZone) ?? "No date")
+                }
+                if let p = c.priority { change("Priority", from: proposal.before?["priority"].flatMap(Int.init).map(Self.priority), to: Self.priority(p)) }
+                if let r = c.repeat {
+                    change("Repeats", from: proposal.before?["repeat"].map(Self.repeatLabel),
+                           to: r == "none" ? "Doesn't repeat" : Self.repeatLabel(r) + ((c.repeatInterval ?? 1) > 1 ? " (every \(c.repeatInterval ?? 1))" : ""))
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func change(_ label: String, from: String?, to: String) -> some View {
+        (Text("\(label): ").bold() + Text(to) + Text(from.map { "  (was \($0))" } ?? "").foregroundColor(.secondary))
+            .font(.subheadline)
+    }
+
+    static func priority(_ p: Int) -> String { ["Lowest", "Low", "Normal", "High", "Urgent"][max(0, min(4, p))] }
+    static func repeatLabel(_ r: String) -> String {
+        ["daily": "Daily", "weekly": "Weekly", "monthly": "Monthly", "none": "Doesn't repeat"][r] ?? r
     }
 
     @ViewBuilder private var taskDetails: some View {

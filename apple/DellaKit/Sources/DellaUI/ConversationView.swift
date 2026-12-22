@@ -291,6 +291,48 @@ final class ConversationModel {
         } catch let e as DellaError { actionError = e } catch {}
     }
 
+    // MARK: pins, tapbacks
+
+    var pinned: [MessageDTO] = []
+    /// One-line outcome of a tapback that did something (e.g. "Marked “X” done.").
+    var notice: String?
+
+    func loadPinned(_ app: AppModel) async {
+        guard let api = app.api, isThread else { return }
+        if let p = try? await api.threadPinned() { pinned = p }
+    }
+
+    private func replace(_ m: MessageDTO) {
+        if let i = messages.firstIndex(where: { $0.id == m.id }) { messages[i] = m }
+    }
+
+    func togglePin(_ m: MessageDTO, _ app: AppModel) async {
+        guard let api = app.api else { return }
+        do {
+            let updated = try await api.pin(messageId: m.id, pinned: !(m.pinned ?? false))
+            replace(updated)
+            await loadPinned(app)
+        } catch let e as DellaError { actionError = e } catch {}
+    }
+
+    func react(_ m: MessageDTO, _ reaction: String?, _ app: AppModel) async {
+        guard let api = app.api else { return }
+        do {
+            let r = try await api.react(messageId: m.id, reaction: reaction)
+            replace(r.message)
+            switch r.effect?.kind {
+            case "proposal_confirmed":
+                await reloadQuietly(app)
+                await app.reminders.afterProposalConfirmed(messageId: m.id, task: r.effect?.task)
+                notice = "Confirmed with 👍."
+            case "task_completed":
+                notice = "Marked “\(r.effect?.task?.title ?? "task")” done."
+                await app.reminders.sync(reason: "tapback_complete")
+            default: break
+            }
+        } catch let e as DellaError { actionError = e } catch {}
+    }
+
     func dismiss(_ m: MessageDTO, _ app: AppModel) async {
         guard let api = app.api else { return }
         do { try await api.dismissProposal(messageId: m.id); await reloadQuietly(app) } catch let e as DellaError { actionError = e } catch {}

@@ -26,12 +26,20 @@ which you can revoke from Settings → Device sessions on either device.
 ## Keyboard
 | Keys | Action |
 |---|---|
+| ⌃⌥Space (any app) | Quick Capture panel (toggle in Settings › Notifications) |
+| ⌘F (in Della) | Search the conversation |
 | ⌘N | New task |
 | ⇧⌘N | Quick Capture |
 | ⌘1 … ⌘6 | Della, Today, Inbox, Upcoming, All Tasks, Memory |
 | ⌘↩ or Space | Complete selected tasks |
 | ⌘R | Sync now |
 | ⌥⌘I | Show/hide the inspector |
+
+## From any app
+- **Services menu**: select text anywhere, then right-click › Services › **Send to Della** (posts it
+  in your conversation) or **Add as Della Task** (first line = title, the rest = notes).
+- In the conversation: right-click a message for tapbacks, **Pin**, and Copy. 👍 on a proposal
+  confirms it; ✅ on an overdue nudge completes that task (after you confirm).
 
 ## Notifications (like Messages)
 - Della's replies arrive as banners with **Reply** while Della is running (closing the window

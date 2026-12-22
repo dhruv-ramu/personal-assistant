@@ -50,6 +50,42 @@ class TaskProposal(_Strict):
     due_source_text: str | None = Field(default=None, max_length=500)
 
 
+class TaskChanges(_Strict):
+    """What to change on an existing task. Absent field = unchanged."""
+
+    title: str | None = Field(default=None, min_length=1, max_length=1000)
+    due: DueSpec | None = None
+    priority: int | None = Field(default=None, ge=0, le=4)
+    # "none" stops repeating; daily/weekly/monthly (every `repeat_interval`) starts or changes it.
+    repeat: Literal["none", "daily", "weekly", "monthly"] | None = None
+    repeat_interval: int = Field(default=1, ge=1, le=12)
+    mark_done: bool = False
+
+    @model_validator(mode="after")
+    def _something(self) -> TaskChanges:
+        if not (
+            self.title or self.due or self.priority is not None or self.repeat or self.mark_done
+        ):
+            raise ValueError("a task update must change something")
+        if self.mark_done and (self.title or self.due or self.priority is not None or self.repeat):
+            raise ValueError("mark_done cannot be combined with other changes")
+        return self
+
+
+class TaskUpdateProposal(_Strict):
+    """Change an existing task (proposed by the model, applied only after the owner confirms).
+    `task_version` pins the version shown to the owner: if the task changed since, confirming
+    fails with a conflict instead of overwriting newer edits."""
+
+    type: Literal["task_update_proposal"] = "task_update_proposal"
+    text: str = Field(min_length=1, max_length=2000)
+    task_id: str = Field(min_length=36, max_length=36)
+    task_version: int = Field(ge=1)
+    task_title: str = Field(min_length=1, max_length=1000)
+    before: dict[str, str] = Field(default_factory=dict)
+    changes: TaskChanges
+
+
 class MemoryProposal(_Strict):
     type: Literal["memory_proposal"] = "memory_proposal"
     text: str = Field(min_length=1, max_length=2000)
@@ -66,7 +102,8 @@ class Clarification(_Strict):
 
 
 ModelOutput = Annotated[
-    ChatReply | TaskProposal | MemoryProposal | Clarification, Field(discriminator="type")
+    ChatReply | TaskProposal | TaskUpdateProposal | MemoryProposal | Clarification,
+    Field(discriminator="type"),
 ]
 MODEL_OUTPUT = TypeAdapter(ModelOutput)
-PROPOSAL_TYPES = (TaskProposal, MemoryProposal)
+PROPOSAL_TYPES = (TaskProposal, TaskUpdateProposal, MemoryProposal)

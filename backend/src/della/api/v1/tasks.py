@@ -66,6 +66,12 @@ def create(body: TaskCreateIn, p: Auth, ctx: Ctx, idempotency_key: IdemKey = Non
             notifications_muted=body.notifications_muted,
             due_source_text=body.due_source_text,
             recurrence=recurrence,
+            project=body.project,
+            parent_task_id=body.parent_task_id,
+            is_habit=body.is_habit,
+            location_reminder=body.location_reminder.model_dump()
+            if body.location_reminder
+            else None,
         )
         return 201, _out(s, t, p, now)
 
@@ -104,6 +110,8 @@ def list_(
     due_to: date | None = None,
     limit: int = Query(50, ge=1, le=200),
     cursor: str | None = None,
+    project: str | None = Query(None, max_length=80),
+    parent: uuid.UUID | None = None,
 ) -> Any:
     with transaction(ctx.factory) as s:
         now = ctx.clock.now()
@@ -121,6 +129,8 @@ def list_(
             min_priority=priority,
             due_from=due_from,
             due_to=due_to,
+            project=project,
+            parent=parent,
         )
         sums = reminder_summaries(s, rows, now)
         data = []
@@ -131,6 +141,13 @@ def list_(
         return envelope(data, next_cursor=nxt)
 
 
+@router.get("/projects")
+def projects(p: Auth, ctx: Ctx) -> Any:
+    """Project labels in use, with open-task counts."""
+    with transaction(ctx.factory) as s:
+        return envelope(svc.projects(s, p.owner_id, p.scope))
+
+
 @router.get("/{task_id}")
 def get(task_id: uuid.UUID, p: Auth, ctx: Ctx) -> Any:
     with transaction(ctx.factory) as s:
@@ -138,6 +155,9 @@ def get(task_id: uuid.UUID, p: Auth, ctx: Ctx) -> Any:
         t = svc.get_task(s, p.owner_id, p.scope, task_id)
         out = _out(s, t, p, now)
         out["history"] = svc.history(s, t.id)
+        out["subtasks"] = [
+            svc.serialize(c, p.scope, now, p.home_timezone) for c in svc.subtasks(s, p.scope, t)
+        ]
         return envelope(out, headers={"ETag": f'"{t.version}"'})
 
 
@@ -174,9 +194,16 @@ def patch(
         "remind_at",
         "notifications_muted",
         "due_source_text",
+        "project",
+        "parent_task_id",
+        "is_habit",
     ):
         if field in body.model_fields_set:
             changes[field] = getattr(body, field)
+    if "location_reminder" in body.model_fields_set:
+        changes["location_reminder"] = (
+            body.location_reminder.model_dump() if body.location_reminder else None
+        )
     if "priority" in body.model_fields_set and body.priority is not None:
         changes["priority"] = priority_from_input(body.priority)
     if body.due is not None:

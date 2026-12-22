@@ -41,6 +41,8 @@ public final class ReminderCenter {
     private var api: DellaAPI?
     private let clock: @Sendable () -> Date
     private let reportsSchedule: Bool
+    /// Tests and demo use an in-memory center; never touch real notifications/location there.
+    var isDemoCenter: Bool { center is InMemoryNotificationCenter }
 
     public init(center: NotificationCenterClient, queue: ReminderActionQueue, store: SyncStateStore,
                 cache: SyncStore = SyncStore(directory: nil), clock: @escaping @Sendable () -> Date = { Date() },
@@ -114,6 +116,9 @@ public final class ReminderCenter {
         permission = report.permission
         status = try? await api.notificationStatus()
         if (try? await cache.pull(api, now: clock())) != nil { cacheSyncedAt = clock() }
+        #if os(iOS)
+        if !isDemoCenter { await LocationReminders.reconcile(cache: cache) }
+        #endif
         if let b = try? await api.briefing() {
             let redact = (try? await api.notificationSettings())?.redactOnLockScreen ?? true
             WidgetBridge.write(briefing: b, redact: redact, now: clock())

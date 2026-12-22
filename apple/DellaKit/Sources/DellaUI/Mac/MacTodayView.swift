@@ -80,6 +80,7 @@ struct MacTodayView: View {
                         PriorityTaskCard(task: t, homeTimeZone: app.homeTimeZone) { Task { _ = await app.reminders.complete(t); await model.load(app) } }
                     }
                 }
+                HabitsCard()
                 PlanCard()
                 SuggestionsCard(openTasks: { nav.section = .all })
                 if let cal = b.calendar, cal.status == "connected" || cal.status == "degraded" {
@@ -188,8 +189,12 @@ public struct MacQuickCaptureView: View {
     @State private var result: String?
     @State private var busy = false
     @FocusState private var focused: Bool
+    /// Set when hosted in the hotkey panel (AppKit); otherwise the SwiftUI window is dismissed.
+    private let onDone: (() -> Void)?
 
-    public init() {}
+    public init(onDone: (() -> Void)? = nil) { self.onDone = onDone }
+
+    private func close() { if let onDone { onDone() } else { dismissWindow() } }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -230,7 +235,7 @@ public struct MacQuickCaptureView: View {
             text = ""
             result = "Added."
             await app.reminders.sync(reason: "mac_capture")
-            dismissWindow()
+            close()
         } catch let e as DellaError { result = e.userMessage } catch {}
     }
 

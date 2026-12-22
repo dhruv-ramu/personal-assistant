@@ -192,6 +192,7 @@ public struct NotificationPrefsDTO: Decodable, Sendable, Equatable {
         public let wrapEnabled: Bool
         public let wrapTime: String
         public let nudgesEnabled: Bool
+        public let weeklyEnabled: Bool?
     }
     public let thread: Thread?
     public let scheduleRevision: Int
@@ -217,6 +218,7 @@ public struct NotificationPrefsPatch: Encodable, Sendable, Equatable {
     public var threadWrapEnabled: Bool?
     public var threadWrapTime: String?
     public var threadNudgesEnabled: Bool?
+    public var threadWeeklyEnabled: Bool?
     public init() {}
 }
 

@@ -471,6 +471,10 @@ class Message(Base):
     run_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     sources_json: Mapped[list[Any] | None] = mapped_column(JSONB)
     updated_at: Mapped[datetime | None] = _ts(nullable=True)
+    # Owner-side message metadata (the body stays append-only): pin, tapback, linked task.
+    pinned_at: Mapped[datetime | None] = _ts(nullable=True)
+    reaction: Mapped[str | None] = mapped_column(String(16))
+    ref_task_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     __table_args__ = (
         CheckConstraint("role IN ('user','assistant','system')", name="messages_role"),
         CheckConstraint(
@@ -672,6 +676,11 @@ class Task(Base):
     series_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     occurrence_index: Mapped[int | None] = mapped_column(Integer)
     occurrence_on: Mapped[date | None] = mapped_column(Date)
+    # Projects (free-form label), one level of subtasks, habits, on-device location reminders.
+    project: Mapped[str | None] = mapped_column(String(80))
+    parent_task_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("tasks.id"))
+    is_habit: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    location_reminder: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     __table_args__ = (
         Index(
             "tasks_series_occurrence_uq",
@@ -679,6 +688,11 @@ class Task(Base):
             "occurrence_on",
             unique=True,
             postgresql_where=text("series_id IS NOT NULL"),
+        ),
+        Index(
+            "tasks_parent_idx",
+            "parent_task_id",
+            postgresql_where=text("parent_task_id IS NOT NULL"),
         ),
         CheckConstraint("char_length(title) BETWEEN 1 AND 1000", name="tasks_title_len"),
         CheckConstraint("priority BETWEEN 0 AND 4", name="tasks_priority_range"),
@@ -880,6 +894,9 @@ class NotificationPreferences(Base):
     thread_nudges_enabled: Mapped[bool] = mapped_column(
         Boolean, default=True, server_default=text("true")
     )
+    thread_weekly_enabled: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=text("true")
+    )
     schedule_revision: Mapped[int] = mapped_column(BigInteger, default=0)
     version: Mapped[int] = mapped_column(Integer, default=1)
     updated_at: Mapped[datetime] = _ts()
@@ -937,7 +954,9 @@ class ProactivePost(Base):
     created_at: Mapped[datetime] = _ts()
     __table_args__ = (
         UniqueConstraint("owner_id", "key", name="proactive_posts_owner_key_uq"),
-        CheckConstraint("kind IN ('brief','wrap','nudge')", name="proactive_posts_kind"),
+        CheckConstraint(
+            "kind IN ('brief','wrap','nudge','weekly')", name="proactive_posts_kind_v2"
+        ),
         Index("proactive_posts_owner_date_idx", "owner_id", "local_date"),
     )
 

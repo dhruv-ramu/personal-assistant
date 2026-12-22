@@ -142,6 +142,7 @@ def read_prefs(session: Session, owner_id: uuid.UUID) -> NotificationPreferences
         thread_wrap_enabled=False,
         thread_wrap_time="20:00",
         thread_nudges_enabled=True,
+        thread_weekly_enabled=True,
         schedule_revision=0,
         version=1,  # matches the row schedule_lock() creates, so the first If-Match succeeds
     )

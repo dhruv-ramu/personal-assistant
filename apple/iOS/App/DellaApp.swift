@@ -55,6 +55,10 @@ struct DellaApp: App {
         WindowGroup {
             RootView()
                 .environment(app)
+                .task(id: app.reminders.changeToken) { await LiveActivityController.refresh(app) }
+                .onReceive(NotificationCenter.default.publisher(for: .init("della.liveActivityChanged"))) { _ in
+                    Task { await LiveActivityController.refresh(app) }
+                }
                 .onChange(of: scenePhase) { _, phase in
                     // Foreground return: re-check permission and reconcile the local schedule.
                     if phase == .active { app.lock.willBecomeActive(); Task { await app.becameActive() } }
@@ -98,7 +102,11 @@ struct DellaApp: App {
         let server = configured.flatMap(URL.init(string:)) ?? URL(string: "http://localhost:8000")!
         let dir = try? FileMessageOutbox.defaultDirectory()
         let outbox: MessageOutbox? = dir.map { FileMessageOutbox(directory: $0) }
-        return AppModel(store: KeychainCredentialStore(), defaultServerURL: server, outbox: outbox,
+        let model = AppModel(store: KeychainCredentialStore(), defaultServerURL: server, outbox: outbox,
                         actionQueue: ReminderActionQueue(directory: dir), cache: SyncStore(directory: dir))
+        #if DEBUG
+        model.forceUnpairedLaunch = CommandLine.arguments.contains("-uitest-reset")
+        #endif
+        return model
     }
 }

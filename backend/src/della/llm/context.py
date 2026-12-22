@@ -36,6 +36,9 @@ Ground rules:
 - To help the owner track something they explicitly asked to be reminded about, you may call the
   propose_task tool once. It only proposes; the owner must confirm. If the date or time is
   ambiguous, ask instead of guessing.
+- To change an EXISTING task the owner refers to (move/reschedule, rename, priority, start or stop
+  repeating, mark done), call propose_task_update once with the exact id from [open tasks]. If
+  more than one task could match, or none does, ask which one instead of guessing.
 - Deadlines: a day without a time is a date-only deadline (due_kind "date"); never invent a time.
   A vague time ("evening", "later") needs a question that suggests a specific time. "Someday" means
   no deadline. Timed deadlines use the owner's current zone (given with each message) and an
@@ -262,6 +265,9 @@ def build(
             {"kind": "memory", "memory_id": str(m.id), "filename": f"memory: {m.subject_text[:40]}"}
             for m in mems
         )
+    open_block = _open_tasks_block(session, run.owner_id, current.domain_id, tz, now)
+    if open_block:
+        prefix.append(TextPart(open_block))
     msgs[-1] = ChatMessage(last.role, (*prefix, *last.parts))
     req = ChatRequest(
         model=caps,
@@ -275,8 +281,54 @@ def build(
     return BuiltContext(req, sources, limited)
 
 
+OPEN_TASKS_LIMIT = 25
+OPEN_TASKS_CHARS = 3000
+
+
+def _open_tasks_block(
+    session: Session, owner_id: Any, domain_id: Any, tz: str, now: datetime
+) -> str | None:
+    """Open tasks in this conversation's domain (never other domains), soonest first, with the
+    ids the model needs for propose_task_update. Bounded in count and size."""
+    from della.domain.tasks import _deadline_expr
+    from della.models import Task
+    from della.reminders.service import OPEN_STATES
+
+    rows = session.scalars(
+        select(Task)
+        .where(
+            Task.owner_id == owner_id,
+            Task.domain_id == domain_id,
+            Task.deleted_at.is_(None),
+            Task.state.in_(tuple(OPEN_STATES)),
+        )
+        .order_by(_deadline_expr(tz), -Task.priority, Task.id)
+        .limit(OPEN_TASKS_LIMIT)
+    ).all()
+    if not rows:
+        return None
+    lines: list[str] = []
+    used = 0
+    for t in rows:
+        if t.due_kind == "datetime" and t.due_at is not None:
+            due = t.due_at.astimezone(zone(t.due_timezone or tz)).strftime("%a %d %b %Y %H:%M %Z")
+        elif t.due_kind == "date" and t.due_date is not None:
+            due = t.due_date.strftime("%a %d %b %Y") + " (date only)"
+        else:
+            due = "no deadline"
+        rep = f", repeats {t.recurrence['freq']}" if t.recurrence else ""
+        line = f'- id={t.id} "{t.title[:120]}" due {due}, priority {t.priority}{rep}'
+        if used + len(line) > OPEN_TASKS_CHARS:
+            break
+        used += len(line)
+        lines.append(line)
+    return "[open tasks: the owner's own tasks; use these ids only with propose_task_update]\n" + (
+        "\n".join(lines)
+    )
+
+
 def estimate_input_tokens(settings: Settings, text: str, arts: list[Artifact]) -> int:
     """Conservative upper bound used for budget reservation (≈3 chars/token, 1,600/image)."""
-    chars = settings.max_context_chars + len(text) + len(SYSTEM_PROMPT) + 400
+    chars = settings.max_context_chars + len(text) + len(SYSTEM_PROMPT) + 400 + OPEN_TASKS_CHARS
     images = sum(1 for a in arts if a.kind == "image")
     return chars // 3 + images * 1600

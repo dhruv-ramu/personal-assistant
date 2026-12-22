@@ -292,6 +292,8 @@ def _complete(
         assert run is not None
         reply = s.get(Message, run.assistant_message_id, with_for_update=True)
         assert reply is not None
+        if proposal is not None and proposal.get("type") == "task_update_proposal":
+            proposal = proposals.enrich_task_update(s, proposal, run.owner_id, reply.domain_id)
         if proposal is not None:
             if not reply.body:
                 reply.body = proposal.get("text") or "Here's a proposal for you to confirm."

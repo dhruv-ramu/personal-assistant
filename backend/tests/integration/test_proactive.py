@@ -97,6 +97,7 @@ def test_brief_can_be_turned_off_and_wrap_on(client, device, factory, clock, set
         "wrap_enabled": True,
         "wrap_time": "20:00",
         "nudges_enabled": True,
+        "weekly_enabled": True,
     }
     tick(factory, clock, settings)
     assert thread(factory) == []
@@ -127,7 +128,10 @@ def test_overdue_nudges_once_capped_and_not_on_top_of_reminder(
     tick(factory, clock, settings)
     bodies = [m["body"] for m in thread(factory)]
     assert len(bodies) == 3  # daily cap
-    assert bodies[0] == "“Late 0” was due at 7:00 AM. Is it done, or should we find a new time?"
+    assert bodies[0] == (
+        "“Late 0” was due at 7:00 AM. Is it done, or should we find a new time? "
+        "(React ✅ to mark it done.)"
+    )
     assert not any("Just due" in b for b in bodies)  # 15 min late: the reminder covers it
 
 

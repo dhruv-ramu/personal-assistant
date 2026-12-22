@@ -30,7 +30,9 @@ final class DellaAccessibilityTests: XCTestCase {
         app.tabBars.buttons["Today"].tap()
         app.buttons["Settings"].tap(); sleep(1)
         audit(app, "settings")
-        app.descendants(matching: .any)["settings.notifications"].tap(); sleep(2)
+        let notif = app.descendants(matching: .any)["settings.notifications"]
+        for _ in 0..<8 where !notif.isHittable { app.swipeUp() }
+        notif.tap(); sleep(2)
         audit(app, "notifications")
     }
 

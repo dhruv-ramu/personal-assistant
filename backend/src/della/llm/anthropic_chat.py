@@ -21,6 +21,7 @@ import anthropic
 
 from della.llm.chat import (
     PROPOSE_TASK_TOOL,
+    PROPOSE_TASK_UPDATE_TOOL,
     ChatMessage,
     ChatRequest,
     ImagePart,
@@ -58,7 +59,7 @@ def build_params(request: ChatRequest) -> dict[str, Any]:
         "messages": [{"role": m.role, "content": _content(m)} for m in request.messages],
     }
     if request.allow_task_proposals:
-        params["tools"] = [PROPOSE_TASK_TOOL]
+        params["tools"] = [PROPOSE_TASK_TOOL, PROPOSE_TASK_UPDATE_TOOL]
         params["tool_choice"] = {"type": "auto"}
     if request.effort and request.model.supports_effort:
         params["output_config"] = {"effort": request.effort}
@@ -151,14 +152,15 @@ class AnthropicChatProvider:
             ) from exc
 
         for idx, name in tool_names.items():
-            if name != "propose_task" or final.stop_reason == "max_tokens":
+            kinds = {"propose_task": "task", "propose_task_update": "task_update"}
+            if name not in kinds or final.stop_reason == "max_tokens":
                 continue
             try:
                 payload = json.loads("".join(tool_json.get(idx, [])) or "{}")
             except json.JSONDecodeError:
                 continue
             if isinstance(payload, dict):
-                yield ProposalCandidate({"type": "task", **payload})
+                yield ProposalCandidate({**payload, "type": kinds[name]})
         usage = final.usage
         yield UsageUpdate(
             input_tokens=int(usage.input_tokens or 0)

@@ -123,3 +123,11 @@ ruff + mypy clean, iOS simulator tour and accessibility audit pass, Mac UI test 
 the session (later runs blocked on a Touch ID automation prompt only the owner can approve).
 GitHub CI: backend passes; the Swift job could not get a macOS runner (GitHub capacity), so the
 compile fix is not yet confirmed on CI. Live AI spend to date $0.16.
+
+## Chat / tasks / Mac / iPhone batch — 2026-12-22 (night)
+Built per ADR-0009 (migration 0014). Results: 263 backend tests (13 new), 57 Swift tests, ruff +
+mypy clean, Mac and iOS builds without warnings, iOS simulator tour (now includes thread search)
+and accessibility audit pass. Mac UI test not re-run (needs the owner's Touch ID approval).
+Bugs found and fixed: tapback confirm reverted by a refresh (duplicate-task risk); UI-test reset
+race. Not verified on hardware: Live Activity, location reminders, Siri phrases, global hotkey,
+Services menu (all compile and are wired; need the owner's devices).

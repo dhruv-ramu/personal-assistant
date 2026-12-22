@@ -135,6 +135,31 @@ public actor DellaAPI {
         return try await call("GET", "/v1/chat/thread/messages", query: q)
     }
 
+    public func threadSearch(_ q: String) async throws -> [MessageDTO] {
+        try await call("GET", "/v1/chat/thread/search", query: [URLQueryItem(name: "q", value: q)])
+    }
+
+    public func threadPinned() async throws -> [MessageDTO] { try await call("GET", "/v1/chat/thread/pinned") }
+
+    public func pin(messageId: String, pinned: Bool) async throws -> MessageDTO {
+        struct Body: Encodable { let pinned: Bool }
+        return try await call("POST", "/v1/chat/messages/\(messageId)/pin", body: Body(pinned: pinned),
+                              headers: ["Idempotency-Key": "pin:\(messageId):\(pinned):\(UUID().uuidString)"])
+    }
+
+    /// Tapback. 👍 on an open proposal confirms it; ✅ on a nudge completes its task.
+    public func react(messageId: String, reaction: String?) async throws -> ReactionResultDTO {
+        struct Body: Encodable { let reaction: String? 
+            func encode(to e: Encoder) throws { var c = e.container(keyedBy: K.self); try c.encode(reaction, forKey: .reaction) }
+            enum K: String, CodingKey { case reaction }
+        }
+        return try await call("POST", "/v1/chat/messages/\(messageId)/reaction", body: Body(reaction: reaction),
+                              headers: ["Idempotency-Key": "react:\(messageId):\(reaction ?? "none"):\(UUID().uuidString)"])
+    }
+
+    public func habits() async throws -> [HabitDTO] { try await call("GET", "/v1/habits") }
+    public func projects() async throws -> [ProjectDTO] { try await call("GET", "/v1/tasks/projects") }
+
     /// Idempotent: the same `clientEventId` always maps to the same run, so retries after a lost
     /// response never start a second (paid) generation.
     public func submitTurn(_ turn: TurnRequest) async throws -> TurnReceiptDTO {

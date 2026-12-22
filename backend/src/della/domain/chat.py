@@ -315,7 +315,96 @@ def serialize_message(
         "sources": m.sources_json or [],
         "attachments": attachments or [],
         "created_at": m.created_at.isoformat(),
+        "pinned": m.pinned_at is not None,
+        "reaction": m.reaction,
+        "ref_task_id": str(m.ref_task_id) if m.ref_task_id else None,
     }
+
+
+# ------------------------------------------------------------- search, pins, tapbacks
+
+REACTIONS = ("heart", "thumbs_up", "thumbs_down", "haha", "exclaim", "question", "check")
+
+
+def _owned_message(
+    session: Session, owner_id: uuid.UUID, scope: DomainScope, message_id: uuid.UUID
+) -> Message:
+    m = session.get(Message, message_id, with_for_update=True)
+    if m is None or m.owner_id != owner_id or m.domain_id not in scope.ids:
+        raise NotFound("Message not found.")
+    return m
+
+
+def search_thread(
+    session: Session, *, owner_id: uuid.UUID, scope: DomainScope, q: str, limit: int
+) -> list[Message]:
+    """Case-insensitive substring search over the owner's messages (newest first)."""
+    term = q.strip()
+    if not term:
+        return []
+    like = "%" + term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+    return list(
+        session.scalars(
+            select(Message)
+            .where(
+                Message.owner_id == owner_id,
+                Message.domain_id.in_(scope.ids),
+                Message.role.in_(("user", "assistant")),
+                Message.body.ilike(like, escape="\\"),
+            )
+            .order_by(Message.seq.desc())
+            .limit(limit)
+        )
+    )
+
+
+def pinned_messages(session: Session, *, owner_id: uuid.UUID, scope: DomainScope) -> list[Message]:
+    return list(
+        session.scalars(
+            select(Message)
+            .where(
+                Message.owner_id == owner_id,
+                Message.domain_id.in_(scope.ids),
+                Message.pinned_at.is_not(None),
+            )
+            .order_by(Message.pinned_at.desc())
+            .limit(50)
+        )
+    )
+
+
+def set_pin(
+    session: Session,
+    *,
+    owner_id: uuid.UUID,
+    scope: DomainScope,
+    message_id: uuid.UUID,
+    pinned: bool,
+    now: datetime,
+) -> Message:
+    m = _owned_message(session, owner_id, scope, message_id)
+    if pinned and m.pinned_at is None:
+        m.pinned_at = now
+    elif not pinned:
+        m.pinned_at = None
+    session.flush()
+    return m
+
+
+def set_reaction(
+    session: Session,
+    *,
+    owner_id: uuid.UUID,
+    scope: DomainScope,
+    message_id: uuid.UUID,
+    reaction: str | None,
+) -> Message:
+    if reaction is not None and reaction not in REACTIONS:
+        raise ValidationFailed("Unknown reaction.", code="invalid_reaction")
+    m = _owned_message(session, owner_id, scope, message_id)
+    m.reaction = reaction
+    session.flush()
+    return m
 
 
 def conversation_messages(

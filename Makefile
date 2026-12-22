@@ -102,7 +102,7 @@ ios-a11y: ios-project ## accessibility audit (dark mode, largest text) on the ma
 	  -destination "id=$$SIMID" -derivedDataPath $(DERIVED) -only-testing:DellaUITests/DellaAccessibilityTests test -quiet; \
 	S=$$?; xcrun simctl ui $$SIMID appearance light; xcrun simctl ui $$SIMID content_size large; exit $$S
 
-mac-build: ios-project ## build the macOS menu-bar companion (ad-hoc signed, runs locally)
+mac-build: ios-project ## build the macOS menu-bar companion (signed per Local.xcconfig, ad-hoc by default)
 	cd apple && xcodebuild -project Della.xcodeproj -scheme DellaMac -destination 'platform=macOS' \
 	  -derivedDataPath $(DERIVED)-mac build -quiet
 	@echo "Open: $(DERIVED)-mac/Build/Products/Debug/Della.app"

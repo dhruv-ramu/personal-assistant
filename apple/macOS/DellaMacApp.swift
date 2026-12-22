@@ -7,8 +7,17 @@ import UserNotifications
 /// Installs the notification delegate at launch so banner taps and inline Reply work even when
 /// the window is closed (Della keeps running in the menu bar).
 final class MacAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
+    @MainActor static let services = DellaServices()
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         UNUserNotificationCenter.current().delegate = self
+        MainActor.assumeIsolated {
+            NSApp.servicesProvider = Self.services
+            NSUpdateDynamicServices()
+            GlobalHotKey.shared.onPress = { CapturePanel.shared.toggle() }
+            GlobalHotKey.shared.apply()
+            GlobalHotKey.shared.observeSetting()
+        }
     }
 
     /// Della is in front: still show the banner (the thread suppresses it while you're reading it).
@@ -62,7 +71,10 @@ enum MacPrefs {
 @main
 struct DellaMacApp: App {
     @NSApplicationDelegateAdaptor(MacAppDelegate.self) private var delegate
-    @State private var model: AppModel = {
+    @State private var model: AppModel = DellaMacApp.shared
+
+    /// One model for the window, menu bar, hotkey panel and Services (created once at launch).
+    @MainActor static let shared: AppModel = {
         #if DEBUG
         if CommandLine.arguments.contains("-uitest-reset") {
             try? KeychainCredentialStore().clear()
@@ -74,11 +86,17 @@ struct DellaMacApp: App {
         let dir = try? FileMessageOutbox.defaultDirectory()
         let center: NotificationCenterClient = MacPrefs.reminderAlerts
             ? SystemNotificationCenter() : InMemoryNotificationCenter(permission: .denied)
-        return AppModel(store: KeychainCredentialStore(), defaultServerURL: server,
+        let model = AppModel(store: KeychainCredentialStore(), defaultServerURL: server,
                         outbox: dir.map { FileMessageOutbox(directory: $0) },
                         notificationCenter: center,
                         actionQueue: ReminderActionQueue(directory: dir), cache: SyncStore(directory: dir),
                         reportsReminderSchedule: false)
+        #if DEBUG
+        model.forceUnpairedLaunch = CommandLine.arguments.contains("-uitest-reset")
+        #endif
+        MacAppDelegate.services.model = model
+        CapturePanel.shared.model = model
+        return model
     }()
     @State private var nav = MacNav()
     @Environment(\.openWindow) private var openWindow

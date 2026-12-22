@@ -63,7 +63,7 @@ public final class ThreadStore {
     }
 
     /// Fetch anything newer than the cursor; refresh the open thread if something arrived.
-    func poll(_ app: AppModel) async {
+    public func poll(_ app: AppModel) async {
         guard let api = app.api else { return }
         let after = tracking.started ? tracking.cursor : nil
         guard let page = try? await api.threadMessages(afterSeq: after, limit: 50) else { return }
@@ -101,7 +101,7 @@ public final class ThreadStore {
         await conversation.sendText(text, app)
     }
 
-    func requestOpen() { openRequested += 1 }
+    public func requestOpen() { openRequested += 1 }
 
     // MARK: system
 

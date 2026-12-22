@@ -93,9 +93,52 @@ public struct TaskDTO: Decodable, Sendable, Identifiable, Equatable, Hashable {
     public let recurrence: RecurrenceDTO?
     public let seriesId: String?
     public let occurrenceIndex: Int?
+    public let project: String?
+    public let parentTaskId: String?
+    public let isHabit: Bool?
+    public let locationReminder: LocationReminderDTO?
+    public let subtasks: [TaskDTO]?
 
     public var isOpen: Bool { state != "completed" && state != "cancelled" }
     public var isWaiting: Bool { state == "waiting" || state == "blocked" }
+}
+
+/// Fires on the iPhone (on-device geofence) when the owner arrives at / leaves a place.
+public struct LocationReminderDTO: Codable, Sendable, Equatable, Hashable {
+    public var label: String
+    public var latitude: Double
+    public var longitude: Double
+    public var radiusM: Int
+    public var on: String  // arrive | leave
+    public init(label: String, latitude: Double, longitude: Double, radiusM: Int = 150, on: String = "arrive") {
+        self.label = label; self.latitude = latitude; self.longitude = longitude; self.radiusM = radiusM; self.on = on
+    }
+}
+
+public struct HabitDTO: Decodable, Sendable, Equatable, Identifiable {
+    public var id: String { seriesId }
+    public let seriesId: String
+    public let task: TaskDTO
+    public let streak: Int
+    public let best: Int
+    public let doneToday: Bool
+    public let completedTotal: Int
+}
+
+public struct ProjectDTO: Decodable, Sendable, Equatable, Identifiable, Hashable {
+    public var id: String { name }
+    public let name: String
+    public let open: Int
+    public let total: Int
+}
+
+public struct ReactionResultDTO: Decodable, Sendable {
+    public struct Effect: Decodable, Sendable {
+        public let kind: String
+        public let task: TaskDTO?
+    }
+    public let message: MessageDTO
+    public let effect: Effect?
 }
 
 public struct RecurrenceDTO: Codable, Sendable, Equatable, Hashable {
@@ -190,6 +233,22 @@ public struct ProposalDTO: Decodable, Sendable, Equatable, Hashable {
     public let object: String?
     public let dueSourceText: String?
     public let reminderPolicy: String?
+    // task_update_proposal
+    public let taskId: String?
+    public let taskVersion: Int?
+    public let taskTitle: String?
+    public let before: [String: String]?
+    public let changes: TaskChangesDTO?
+}
+
+/// A proposed change to an existing task (absent = unchanged).
+public struct TaskChangesDTO: Decodable, Sendable, Equatable, Hashable {
+    public let title: String?
+    public let due: DueDTO?
+    public let priority: Int?
+    public let `repeat`: String?
+    public let repeatInterval: Int?
+    public let markDone: Bool?
 }
 
 public struct MessageDTO: Decodable, Sendable, Identifiable, Equatable, Hashable {
@@ -211,6 +270,10 @@ public struct MessageDTO: Decodable, Sendable, Identifiable, Equatable, Hashable
     public let runId: String?
     public let sources: [SourceRefDTO]?
     public let attachments: [ArtifactDTO]?
+    // Owner-side metadata: pin, tapback, the task a nudge is about.
+    public let pinned: Bool?
+    public let reaction: String?
+    public let refTaskId: String?
 
     /// pending/processing replies are still being generated.
     public var isGenerating: Bool { status == "pending" || status == "processing" }
@@ -301,11 +364,18 @@ public struct TaskCreateRequest: Codable, Sendable, Equatable {
     public var reminderPolicy: String?
     public var remindAt: String?
     public var recurrence: RecurrenceDTO?
+    public var project: String?
+    public var parentTaskId: String?
+    public var isHabit: Bool?
+    public var locationReminder: LocationReminderDTO?
 
     public init(title: String, detail: String? = nil, priority: Int = 2, due: DueDTO = .none, securityDomain: String = "personal",
-                reminderPolicy: String? = nil, remindAt: String? = nil, recurrence: RecurrenceDTO? = nil) {
+                reminderPolicy: String? = nil, remindAt: String? = nil, recurrence: RecurrenceDTO? = nil,
+                project: String? = nil, parentTaskId: String? = nil, isHabit: Bool? = nil,
+                locationReminder: LocationReminderDTO? = nil) {
         self.title = title; self.detail = detail; self.priority = priority; self.due = due; self.securityDomain = securityDomain
         self.reminderPolicy = reminderPolicy; self.remindAt = remindAt; self.recurrence = recurrence
+        self.project = project; self.parentTaskId = parentTaskId; self.isHabit = isHabit; self.locationReminder = locationReminder
     }
 }
 
@@ -319,6 +389,10 @@ public struct TaskPatchRequest: Encodable, Sendable {
     public var notificationsMuted: Bool?
     /// nil = leave unchanged; .some(nil) = stop repeating; .some(rule) = set.
     public var recurrence: RecurrenceDTO??
+    /// Same tri-state: nil = unchanged, .some(nil) = clear.
+    public var project: String??
+    public var locationReminder: LocationReminderDTO??
+    public var isHabit: Bool?
     public init(title: String? = nil, detail: String? = nil, priority: Int? = nil, due: DueDTO? = nil,
                 securityDomain: String? = nil, reminderPolicy: String? = nil, notificationsMuted: Bool? = nil,
                 recurrence: RecurrenceDTO?? = nil) {
@@ -327,7 +401,10 @@ public struct TaskPatchRequest: Encodable, Sendable {
         self.recurrence = recurrence
     }
 
-    enum CodingKeys: String, CodingKey { case title, detail, priority, due, securityDomain, reminderPolicy, notificationsMuted, recurrence }
+    enum CodingKeys: String, CodingKey {
+        case title, detail, priority, due, securityDomain, reminderPolicy, notificationsMuted, recurrence
+        case project, locationReminder, isHabit
+    }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
@@ -343,6 +420,17 @@ public struct TaskPatchRequest: Encodable, Sendable {
         case .some(.none): try c.encodeNil(forKey: .recurrence)
         case .some(.some(let r)): try c.encode(r, forKey: .recurrence)
         }
+        switch project {
+        case .none: break
+        case .some(.none): try c.encodeNil(forKey: .project)
+        case .some(.some(let p)): try c.encode(p, forKey: .project)
+        }
+        switch locationReminder {
+        case .none: break
+        case .some(.none): try c.encodeNil(forKey: .locationReminder)
+        case .some(.some(let l)): try c.encode(l, forKey: .locationReminder)
+        }
+        try c.encodeIfPresent(isHabit, forKey: .isHabit)
     }
 }
 
