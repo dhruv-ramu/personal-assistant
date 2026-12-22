@@ -16,6 +16,7 @@ dependencies = [
   "pypdf>=5",
   "pillow>=11",
   "mutagen>=1.47",
+  "cryptography>=45",
 ]
 
 [project.scripts]

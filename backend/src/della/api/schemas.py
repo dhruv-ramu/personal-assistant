@@ -192,10 +192,17 @@ class PairStartIn(_In):
 class PairCompleteIn(_In):
     challenge_id: uuid.UUID
     code: str = Field(min_length=4, max_length=20)
+    public_key: str | None = Field(default=None, max_length=200)  # base64 X9.63 P-256
+
+
+class DeviceProofIn(_In):
+    ts: int
+    sig: str = Field(min_length=8, max_length=200)  # base64 DER ECDSA-SHA256
 
 
 class RefreshIn(_In):
     refresh_token: str = Field(min_length=10, max_length=200)
+    proof: DeviceProofIn | None = None
 
 
 class TurnIn(_In):

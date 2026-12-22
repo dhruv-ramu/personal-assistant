@@ -25,12 +25,17 @@ public actor DellaAPI {
         try await call("POST", "/v1/auth/pair/start", body: ["platform": platform, "device_name": deviceName], auth: false)
     }
 
-    public func pairComplete(challengeId: String, code: String) async throws -> TokensDTO {
-        try await call("POST", "/v1/auth/pair/complete", body: ["challenge_id": challengeId, "code": code], auth: false)
+    struct PairCompleteBody: Encodable { let challengeId: String; let code: String; let publicKey: String? }
+    struct ProofBody: Encodable { let ts: Int; let sig: String }
+    struct RefreshBody: Encodable { let refreshToken: String; let proof: ProofBody? }
+
+    public func pairComplete(challengeId: String, code: String, publicKey: String? = nil) async throws -> TokensDTO {
+        try await call("POST", "/v1/auth/pair/complete", body: PairCompleteBody(challengeId: challengeId, code: code, publicKey: publicKey), auth: false)
     }
 
-    public func refresh(refreshToken: String) async throws -> TokensDTO {
-        try await call("POST", "/v1/auth/refresh", body: ["refresh_token": refreshToken], auth: false)
+    public func refresh(refreshToken: String, proof: (ts: Int, sig: String)? = nil) async throws -> TokensDTO {
+        try await call("POST", "/v1/auth/refresh",
+                       body: RefreshBody(refreshToken: refreshToken, proof: proof.map { ProofBody(ts: $0.ts, sig: $0.sig) }), auth: false)
     }
 
     // MARK: owner data
@@ -418,7 +423,10 @@ public actor DellaAPI {
         let code = err?.error.code ?? "http_\(r.status)"
         switch (r.status, code) {
         case (401, "pairing_failed"): throw DellaError.pairingFailed
-        case (401, "device_revoked"), (401, "refresh_reuse"): throw DellaError.deviceRevoked
+        case (401, "device_revoked"), (401, "refresh_reuse"), (401, "device_proof_invalid"), (401, "device_proof_required"):
+            throw DellaError.deviceRevoked
+        case (401, "device_proof_stale"):
+            throw DellaError.validation("This iPhone's clock looks wrong. Turn on Set Automatically in Settings › General › Date & Time.")
         case (401, _): throw DellaError.sessionExpired
         case (429, "too_many_active_runs"): throw DellaError.busy(err?.error.message ?? "Della is still answering.")
         case (429, _): throw DellaError.rateLimited(retryAfterSeconds: r.headers["retry-after"].flatMap(Int.init))

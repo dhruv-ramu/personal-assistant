@@ -40,7 +40,10 @@ public struct PairingService: Sendable {
         guard PairingCode.isWellFormed(code) else { throw DellaError.validation("Pairing codes are 8 characters.") }
         let api = DellaAPI(baseURL: serverURL, transport: transport, session: nil)
         let challenge = try await api.pairStart(platform: platform, deviceName: deviceName)
-        let tokens = try await api.pairComplete(challengeId: challenge.challengeId, code: PairingCode.normalize(code))
+        // A fresh device key per pairing; the server only ever sees the public half.
+        let publicKey = try? session.deviceKey?.rotate()
+        let tokens = try await api.pairComplete(challengeId: challenge.challengeId, code: PairingCode.normalize(code),
+                                                publicKey: publicKey?.base64EncodedString())
         try await session.adopt(tokens, serverURL: serverURL)
     }
 }

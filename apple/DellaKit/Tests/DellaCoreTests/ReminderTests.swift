@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import UserNotifications
+import CryptoKit
 @testable import DellaCore
 
 // Gate B2 client tests (T29-T43). A fake notification center stands in for iOS; the real
@@ -345,5 +346,20 @@ private actor FakeSyncAPI: SyncAPI {
         #expect(today?.daysAway == 0)
         let leap = Birthdays.next(month: 2, day: 29, now: dec30, calendar: cal)  // 2027 is not a leap year
         #expect(leap.map { cal.component(.day, from: $0.date) } == 28)
+    }
+}
+
+@Suite struct DeviceKeyTests {
+    @Test func pairingSendsPublicKeyAndRefreshIsSigned() async throws {
+        let key = InMemoryDeviceKey()
+        let pub = try key.rotate()
+        #expect(pub.count == 65 && pub.first == 0x04)  // X9.63 uncompressed P-256
+        let msg = RefreshProof.message(refreshToken: "drt_abc", ts: 1_799_000_000)
+        #expect(String(decoding: msg, as: UTF8.self).hasPrefix("della-refresh:") && String(decoding: msg, as: UTF8.self).hasSuffix(":1799000000"))
+        let der = try #require(try key.sign(msg))
+        let sig = try P256.Signing.ECDSASignature(derRepresentation: der)
+        #expect(key.publicKey?.isValidSignature(sig, for: msg) == true)
+        key.clear()
+        #expect(try key.sign(msg) == nil)
     }
 }

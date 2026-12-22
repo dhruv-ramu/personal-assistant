@@ -117,6 +117,7 @@ class Device(Base):
     platform: Mapped[str] = mapped_column(String(20))
     friendly_name: Mapped[str] = mapped_column(String(100))
     public_key_fingerprint: Mapped[str | None] = mapped_column(String(128))
+    public_key: Mapped[str | None] = mapped_column(String(200))  # base64 X9.63 P-256 (B11)
     created_at: Mapped[datetime] = _ts()
     last_seen_at: Mapped[datetime | None] = _ts(nullable=True)
     revoked_at: Mapped[datetime | None] = _ts(nullable=True)

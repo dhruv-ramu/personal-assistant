@@ -54,6 +54,7 @@ def pair_complete(body: PairCompleteIn, request: Request, ctx: Ctx) -> Any:
             challenge_id=body.challenge_id,
             code=body.code,
             client_key=client_key(request),
+            public_key=body.public_key,
         )
         s.commit()
         return envelope(_tokens(tokens), 201)
@@ -71,7 +72,14 @@ def pair_complete(body: PairCompleteIn, request: Request, ctx: Ctx) -> Any:
 def refresh(body: RefreshIn, ctx: Ctx) -> Any:
     s = ctx.factory()
     try:
-        tokens = rotate_refresh(s, ctx.settings, ctx.clock.now(), body.refresh_token)
+        tokens = rotate_refresh(
+            s,
+            ctx.settings,
+            ctx.clock.now(),
+            body.refresh_token,
+            proof_ts=body.proof.ts if body.proof else None,
+            proof_sig=body.proof.sig if body.proof else None,
+        )
         s.commit()
         return envelope(_tokens(tokens))
     except RefreshReuse:

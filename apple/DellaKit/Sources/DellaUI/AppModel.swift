@@ -28,13 +28,14 @@ public final class AppModel {
                 actionQueue: ReminderActionQueue = ReminderActionQueue(directory: nil),
                 syncStore: SyncStateStore = UserDefaultsSyncStateStore(),
                 cache: SyncStore = SyncStore(directory: nil),
+                deviceKey: DeviceKeyStore? = KeychainDeviceKey(),
                 isDemo: Bool = false) {
         self.store = store
         self.transport = transport
         self.serverURL = defaultServerURL
         self.outbox = outbox
         self.isDemo = isDemo
-        self.session = SessionManager(store: store)
+        self.session = SessionManager(store: store, deviceKey: isDemo ? nil : deviceKey)
         self.reminders = ReminderCenter(center: notificationCenter, queue: actionQueue, store: syncStore, cache: cache)
     }
 

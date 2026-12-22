@@ -192,3 +192,80 @@ def test_b10_no_grace_once_successor_was_used(client: TestClient, device: Paired
     client.post("/v1/auth/refresh", json={"refresh_token": second["refresh_token"]})
     r = client.post("/v1/auth/refresh", json={"refresh_token": device.refresh})
     assert r.status_code == 401 and r.json()["error"]["code"] == "refresh_reuse"
+
+
+def _key_pair():  # type: ignore[no-untyped-def]
+    import base64
+
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    priv = ec.generate_private_key(ec.SECP256R1())
+    pub = priv.public_key().public_bytes(
+        serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint
+    )
+    return priv, base64.b64encode(pub).decode()
+
+
+def _proof(priv, token: str, ts: int) -> dict:  # type: ignore[no-untyped-def]
+    import base64
+
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    from della.auth.device_keys import message
+
+    sig = priv.sign(message(token, ts), ec.ECDSA(hashes.SHA256()))
+    return {"ts": ts, "sig": base64.b64encode(sig).decode()}
+
+
+def test_b11_device_bound_refresh_requires_key_signature(
+    client: TestClient, owner_code: str, clock, factory
+) -> None:
+    priv, pub = _key_pair()
+    ch = client.post("/v1/auth/pair/start", json={"platform": "ios", "device_name": "Bound"})
+    r = client.post(
+        "/v1/auth/pair/complete",
+        json={
+            "challenge_id": ch.json()["data"]["challenge_id"],
+            "code": owner_code,
+            "public_key": pub,
+        },
+    )
+    assert r.status_code == 201
+    tok = r.json()["data"]["refresh_token"]
+    now = int(clock.now().timestamp())
+    # A copied refresh token without the device key gets nothing, and can't revoke the family.
+    stolen = client.post("/v1/auth/refresh", json={"refresh_token": tok})
+    assert stolen.status_code == 401 and stolen.json()["error"]["code"] == "device_proof_required"
+    other_priv, _ = _key_pair()
+    forged = client.post(
+        "/v1/auth/refresh", json={"refresh_token": tok, "proof": _proof(other_priv, tok, now)}
+    )
+    assert forged.json()["error"]["code"] == "device_proof_invalid"
+    stale = client.post(
+        "/v1/auth/refresh", json={"refresh_token": tok, "proof": _proof(priv, tok, now - 3600)}
+    )
+    assert stale.json()["error"]["code"] == "device_proof_stale"
+    ok = client.post(
+        "/v1/auth/refresh", json={"refresh_token": tok, "proof": _proof(priv, tok, now)}
+    )
+    assert ok.status_code == 200
+    with factory() as s:
+        from della.models import Device
+
+        d = s.scalar(select(Device).where(Device.friendly_name == "Bound"))
+        assert d is not None and d.public_key == pub and len(d.public_key_fingerprint or "") == 32
+
+
+def test_b11_invalid_public_key_rejected(client: TestClient, owner_code: str) -> None:
+    ch = client.post("/v1/auth/pair/start", json={"platform": "ios", "device_name": "Bad key"})
+    r = client.post(
+        "/v1/auth/pair/complete",
+        json={
+            "challenge_id": ch.json()["data"]["challenge_id"],
+            "code": owner_code,
+            "public_key": "bm90LWEta2V5",
+        },
+    )
+    assert r.status_code == 422 and r.json()["error"]["code"] == "invalid_device_key"

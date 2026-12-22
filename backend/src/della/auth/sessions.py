@@ -14,6 +14,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from della.audit import log as audit
+from della.auth import device_keys
 from della.config import Settings
 from della.core.errors import Unauthorized
 from della.core.security import generate_token, hash_token
@@ -129,7 +130,12 @@ def _grace_retry(
 
 
 def rotate_refresh(
-    session: Session, settings: Settings, now: datetime, refresh_token: str
+    session: Session,
+    settings: Settings,
+    now: datetime,
+    refresh_token: str,
+    proof_ts: int | None = None,
+    proof_sig: str | None = None,
 ) -> IssuedTokens:
     row = session.scalar(
         select(AuthSession)
@@ -141,6 +147,10 @@ def rotate_refresh(
     device = session.get(Device, row.device_id)
     if device is None or device.revoked_at is not None:
         raise Unauthorized("This device has been revoked.", code="device_revoked")
+    if device.public_key:
+        # Checked before reuse detection: without the device key a copied token can't even
+        # trigger a family revocation (no denial-of-service by token theft alone).
+        device_keys.verify(device.public_key, refresh_token, proof_ts, proof_sig, now)
     if row.rotated_at is not None:
         retried = _grace_retry(session, settings, now, row)
         if retried is not None:

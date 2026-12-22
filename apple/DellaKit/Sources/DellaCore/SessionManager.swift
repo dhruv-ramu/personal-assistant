@@ -8,9 +8,11 @@ public actor SessionManager {
     private var accessToken: String?
     private var accessExpiresAt: Date?
     private var refreshTask: Task<String, Error>?
+    public let deviceKey: DeviceKeyStore?
 
-    public init(store: CredentialStore, clock: @escaping @Sendable () -> Date = { Date() }) {
+    public init(store: CredentialStore, deviceKey: DeviceKeyStore? = nil, clock: @escaping @Sendable () -> Date = { Date() }) {
         self.store = store
+        self.deviceKey = deviceKey
         self.clock = clock
     }
 
@@ -24,6 +26,7 @@ public actor SessionManager {
 
     public func signOutLocally() throws {
         invalidateAccessToken()
+        deviceKey?.clear()
         try store.clear()
     }
 
@@ -41,7 +44,12 @@ public actor SessionManager {
     private func performRefresh(api: DellaAPI) async throws -> String {
         guard let creds = try store.load() else { throw DellaError.notPaired }
         do {
-            let tokens = try await api.refresh(refreshToken: creds.refreshToken)
+            var proof: (ts: Int, sig: String)?
+            let ts = Int(clock().timeIntervalSince1970)
+            if let sig = try? deviceKey?.sign(RefreshProof.message(refreshToken: creds.refreshToken, ts: ts)) {
+                proof = (ts, sig.base64EncodedString())
+            }
+            let tokens = try await api.refresh(refreshToken: creds.refreshToken, proof: proof)
             try adopt(tokens, serverURL: creds.serverURL)
             return tokens.accessToken
         } catch let e as DellaError where e == .deviceRevoked || e == .sessionExpired {

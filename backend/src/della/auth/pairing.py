@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from della.audit import log as audit
 from della.auth import ratelimit
+from della.auth.device_keys import parse_public_key
 from della.auth.sessions import IssuedTokens, issue_session
 from della.config import Settings
 from della.core.errors import AppError, NotFound, Unauthorized
@@ -169,6 +170,7 @@ def complete_pairing(
     challenge_id: uuid.UUID,
     code: str,
     client_key: str,
+    public_key: str | None = None,
 ) -> IssuedTokens:
     """Caller must commit even when this raises Unauthorized, so failures are counted.
     Use `PairingOutcome` pattern in the API layer."""
@@ -223,6 +225,7 @@ def complete_pairing(
     if rec.expires_at <= now:
         raise _fail(session, now, client_key, "code_expired", owner_id)
 
+    key_b64, fingerprint = parse_public_key(public_key) if public_key else (None, None)
     rec.consumed_at = now
     ch.completed_at = now
     device = Device(
@@ -231,6 +234,8 @@ def complete_pairing(
         friendly_name=ch.device_name,
         created_at=now,
         last_seen_at=now,
+        public_key=key_b64,
+        public_key_fingerprint=fingerprint,
     )
     session.add(device)
     session.flush()
@@ -248,5 +253,6 @@ def complete_pairing(
         actor_id=str(device.id),
         object_kind="device",
         object_id=device.id,
+        metadata={"device_bound": key_b64 is not None},
     )
     return tokens
