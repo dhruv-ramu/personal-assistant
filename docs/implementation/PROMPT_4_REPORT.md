@@ -25,8 +25,16 @@ alert the owner's phone.
 Observation (not a defect): when the model calls the tool it writes little prose, so the chat
 bubble shows "Create task “…”?" while the confirmation card carries the full date, time and zone.
 
+## Eval corpus (backlog B8) — `backend/evals/cases.json`
+Offline: 9 mock-capable cases pass in every pytest run. Live (`scripts/live/evals.py`,
+claude-sonnet-5-5, 12 cases, $0.068): **11/12** on first run. The miss — "Remind me to buy
+stamps" proposed an *undated* task instead of asking — was the eval being stricter than spec §4.4
+(undated captures are allowed; invented dates are not); the case now accepts either. Passed live:
+relative and explicit timed/date-only proposals, vague time → question, DST-gap time → refused
+with explanation, question/translation/system-prompt requests → no task, no key leakage.
+
 ## Total spend this session (provider-reported usage via Della's ledger)
-Anthropic: **$0.046** of the $5 cap (includes one owner chat from the iPhone, $0.0099).
+Anthropic: **$0.115** of the $5 cap (smoke $0.046 + evals $0.068) (includes one owner chat from the iPhone, $0.0099).
 OpenAI: $0 (transcription not configured: model id and per-minute price not set).
 
 ## Built in the same session (offline, no paid calls)
