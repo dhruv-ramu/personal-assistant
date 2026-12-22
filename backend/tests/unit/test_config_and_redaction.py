@@ -84,3 +84,12 @@ def test_redaction() -> None:
         "count": 3,
         "result_code": "ok",
     }
+
+
+def test_blank_env_values_mean_unset(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`KEY=` in .env (or `${KEY:-}` in Compose) must not break config or count as a value."""
+    for k in ("DELLA_TRANSCRIPTION_USD_PER_MINUTE", "ANTHROPIC_API_KEY", "DELLA_MODEL_LANE_FAST"):
+        monkeypatch.setenv(k, "")
+    s = Settings()
+    assert s.transcription_usd_per_minute is None
+    assert s.anthropic_api_key is None and s.model_lane_fast is None

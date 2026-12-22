@@ -15,7 +15,10 @@ DEV_SECRET_PLACEHOLDER = "dev-only-insecure-secret-change-me-0000000000"  # noqa
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="DELLA_", env_file=None, extra="ignore")
+    # Blank values (e.g. `KEY=` in .env or `${KEY:-}` in Compose) mean "not set", not "".
+    model_config = SettingsConfigDict(
+        env_prefix="DELLA_", env_file=None, extra="ignore", env_ignore_empty=True
+    )
 
     env: Literal["development", "test", "production"] = "development"
     database_url: SecretStr = SecretStr("postgresql+psycopg://della:change-me@localhost:5432/della")

@@ -32,3 +32,6 @@ backups/
 
 # personal Xcode signing (team id, bundle id)
 apple/Local.xcconfig
+
+# local runtime data
+.data/
