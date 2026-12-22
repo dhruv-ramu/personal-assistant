@@ -275,6 +275,34 @@ public actor DellaAPI {
         try await call("POST", "/v1/plans/\(date)/review", body: [String: String]())
     }
 
+    // MARK: Gate C — memories
+
+    public func memories(includeHistory: Bool = false) async throws -> [MemoryDTO] {
+        try await call("GET", "/v1/memories", query: [URLQueryItem(name: "include_history", value: includeHistory ? "true" : "false")])
+    }
+
+    public func memory(id: String) async throws -> MemoryDTO { try await call("GET", "/v1/memories/\(id)") }
+
+    public func searchMemories(_ q: String) async throws -> MemorySearchDTO {
+        try await call("GET", "/v1/memories/search", query: [URLQueryItem(name: "q", value: q)])
+    }
+
+    public func createMemory(_ req: MemoryCreateRequest, idempotencyKey: String) async throws -> MemoryDTO {
+        try await call("POST", "/v1/memories", body: req, headers: ["Idempotency-Key": idempotencyKey])
+    }
+
+    public func correctMemory(id: String, _ req: MemoryCorrectRequest) async throws -> MemoryDTO {
+        try await call("POST", "/v1/memories/\(id)/correct", body: req)
+    }
+
+    public func confirmMemory(id: String) async throws -> MemoryDTO {
+        try await call("POST", "/v1/memories/\(id)/confirm", body: [String: String]())
+    }
+
+    public func deleteMemory(id: String) async throws {
+        let _: [String: AnyCodableValue] = try await call("DELETE", "/v1/memories/\(id)")
+    }
+
     // MARK: plumbing
 
     private func callEnvelope<T: Decodable & Sendable>(_ method: String, _ path: String, query: [URLQueryItem]) async throws -> Envelope<T> {

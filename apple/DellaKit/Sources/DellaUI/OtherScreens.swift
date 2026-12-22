@@ -1,33 +1,6 @@
 import DellaCore
 import SwiftUI
 
-struct MemoryView: View {
-    @State private var query = ""
-    @State private var category = "All"
-    @State private var later: LaterFeature?
-
-    var body: some View {
-        NavigationStack {
-            VStack(alignment: .leading, spacing: Theme.Space.l) {
-                Picker("Category", selection: $category) {
-                    ForEach(["All", "Ideas", "Objects", "Notes"], id: \.self) { Text($0) }
-                }
-                .pickerStyle(.segmented)
-                .disabled(true)
-                EmptyState("No memories saved yet",
-                           message: "Confirmed memories from Chat are stored with their source. Search arrives in Gate C and will show title · source · last confirmed.",
-                           systemImage: "brain",
-                           actionTitle: "About memory search") { later = .memorySearch }
-            }
-            .padding()
-            .navigationTitle("Memory")
-            .searchable(text: $query, prompt: "Search (available in Gate C)")
-            .searchDisabled()
-            .sheet(item: $later) { f in FeatureLaterSheet(feature: f.id, gate: f.gate, detail: f.detail) }
-        }
-    }
-}
-
 struct PeopleView: View {
     @State private var later: LaterFeature?
     var body: some View {
@@ -171,11 +144,6 @@ struct SettingsView: View {
     }
 }
 
-struct Memory_Previews: PreviewProvider {
-    static var previews: some View {
-        MemoryView()
-    }
-}
 struct People_Previews: PreviewProvider {
     static var previews: some View {
         PeopleView()

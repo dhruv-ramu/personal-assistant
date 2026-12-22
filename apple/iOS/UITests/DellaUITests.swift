@@ -150,7 +150,8 @@ final class DellaUITests: XCTestCase {
 
         // Memory, People
         app.tabBars.buttons["Memory"].tap()
-        XCTAssertTrue(app.staticTexts["No memories saved yet"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["Memory"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.searchFields.firstMatch.waitForExistence(timeout: 5))
         snap(app, "07-memory")
         app.tabBars.buttons["People"].tap()
         XCTAssertTrue(app.staticTexts["Contacts not yet connected"].waitForExistence(timeout: 5))
