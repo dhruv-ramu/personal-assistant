@@ -18,7 +18,7 @@ else
 SWIFT_TEST_FLAGS := -Xswiftc -F -Xswiftc $(CLT_FW) -Xlinker -F -Xlinker $(CLT_FW) -Xlinker -rpath -Xlinker $(CLT_FW) -Xlinker -rpath -Xlinker $(CLT_LIB)
 endif
 
-.PHONY: help setup up down logs migrate bootstrap pairing-code seed test test-backend test-swift lint typecheck demo ios-project ios-build ios-uitest backup-test demo-b1 demo-b2 clean
+.PHONY: help setup up down logs migrate bootstrap pairing-code seed test test-backend test-swift lint typecheck demo ios-project ios-build ios-uitest backup-test demo-b1 demo-b2 ios-a11y clean
 
 help:
 	@grep -E '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -91,7 +91,16 @@ SIM ?= iPhone 17e
 ios-uitest: ios-project ## pair the app in a simulator against the local stack and tour every screen
 	@CODE=$$($(DC) exec -T api della admin pairing-code | sed -n 's/.*One-time pairing code: \([A-Z0-9-]*\).*/\1/p'); \
 	cd apple && TEST_RUNNER_DELLA_UITEST_CODE=$$CODE xcodebuild -project Della.xcodeproj -scheme Della \
-	  -destination 'platform=iOS Simulator,name=$(SIM)' -derivedDataPath $(DERIVED) test -quiet
+	  -destination 'platform=iOS Simulator,name=$(SIM)' -derivedDataPath $(DERIVED) \
+	  -only-testing:DellaUITests/DellaUITests test -quiet
+
+ios-a11y: ios-project ## accessibility audit (dark mode, largest text) on the main screens
+	@SIMID=$$(xcrun simctl list devices booted | grep -m1 "$(SIM)" | grep -oE '[0-9A-F-]{36}'); \
+	xcrun simctl ui $$SIMID appearance dark; xcrun simctl ui $$SIMID content_size accessibility-extra-extra-extra-large; \
+	CODE=$$($(DC) exec -T api della admin pairing-code | sed -n 's/.*One-time pairing code: \([A-Z0-9-]*\).*/\1/p'); \
+	cd apple && TEST_RUNNER_DELLA_UITEST_CODE=$$CODE xcodebuild -project Della.xcodeproj -scheme Della \
+	  -destination "id=$$SIMID" -derivedDataPath $(DERIVED) -only-testing:DellaUITests/DellaAccessibilityTests test -quiet; \
+	S=$$?; xcrun simctl ui $$SIMID appearance light; xcrun simctl ui $$SIMID content_size large; exit $$S
 
 clean:
 	rm -rf backend/.pytest_cache backend/.mypy_cache backend/.ruff_cache apple/DellaKit/.build

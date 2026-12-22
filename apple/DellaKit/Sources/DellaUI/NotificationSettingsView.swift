@@ -122,9 +122,21 @@ struct NotificationSettingsView: View {
                 } header: { Text("Quiet hours and privacy") } footer: {
                     Text("With details hidden, alerts say “Della reminder” until you open the app.")
                 }
-                Section("Check-ins") {
-                    LabeledContent("Morning plan", value: "Coming later")
-                    LabeledContent("Evening review", value: "Coming later")
+                Section {
+                    Toggle("Morning plan", isOn: boolBinding(prefs.morningCheckin.enabled) { p, v in p.morningCheckinEnabled = v })
+                    if prefs.morningCheckin.enabled {
+                        DatePicker("Time", selection: timeBinding(prefs.morningCheckin.time) { p, v in p.morningCheckinTime = v },
+                                   displayedComponents: .hourAndMinute)
+                            .environment(\.timeZone, app.homeTimeZone)
+                    }
+                    Toggle("Evening review", isOn: boolBinding(prefs.eveningReview.enabled) { p, v in p.eveningReviewEnabled = v })
+                    if prefs.eveningReview.enabled {
+                        DatePicker("Time", selection: timeBinding(prefs.eveningReview.time) { p, v in p.eveningReviewTime = v },
+                                   displayedComponents: .hourAndMinute)
+                            .environment(\.timeZone, app.homeTimeZone)
+                    }
+                } header: { Text("Daily check-ins") } footer: {
+                    Text("Off unless you turn them on. A check-in only opens your plan or review; it never changes tasks by itself.")
                 }
             } else if let e = model.error {
                 Section { ErrorBanner(e.userMessage) { Task { await model.load(app) } } }
@@ -190,6 +202,19 @@ struct NotificationSettingsView: View {
 
     private func binding(_ value: String, _ set: @escaping (inout NotificationPrefsPatch, String) -> Void) -> Binding<String> {
         Binding(get: { value }, set: { v in Task { await model.update(app) { set(&$0, v) } } })
+    }
+
+    /// "HH:mm" in the owner's home zone <-> a Date for the time picker.
+    private func timeBinding(_ value: String, _ set: @escaping (inout NotificationPrefsPatch, String) -> Void) -> Binding<Date> {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = app.homeTimeZone
+        let parts = value.split(separator: ":").compactMap { Int($0) }
+        let date = cal.date(bySettingHour: parts.first ?? 8, minute: parts.last ?? 0, second: 0, of: .now) ?? .now
+        return Binding(get: { date }, set: { d in
+            let c = cal.dateComponents([.hour, .minute], from: d)
+            let s = String(format: "%02d:%02d", c.hour ?? 0, c.minute ?? 0)
+            Task { await model.update(app) { set(&$0, s) } }
+        })
     }
 
     private func boolBinding(_ value: Bool, _ set: @escaping (inout NotificationPrefsPatch, Bool) -> Void) -> Binding<Bool> {

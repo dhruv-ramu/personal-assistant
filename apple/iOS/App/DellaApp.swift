@@ -1,3 +1,4 @@
+import BackgroundTasks
 import DellaCore
 import DellaUI
 import SwiftUI
@@ -48,9 +49,26 @@ struct DellaApp: App {
                 .onChange(of: scenePhase) { _, phase in
                     // Foreground return: re-check permission and reconcile the local schedule.
                     if phase == .active { Task { await app.becameActive() } }
+                    if phase == .background { DellaApp.scheduleRefresh() }
                 }
         }
+        // Opportunistic only: iOS decides if and when this runs. Never used for alert timing;
+        // alerts come from notifications already registered on the phone.
+        .backgroundTask(.appRefresh(DellaApp.refreshID)) {
+            await DellaApp.scheduleRefreshAsync()
+            await app.backgroundRefresh()
+        }
     }
+
+    static let refreshID = "della.refresh"
+
+    static func scheduleRefresh() {
+        let req = BGAppRefreshTaskRequest(identifier: refreshID)
+        req.earliestBeginDate = Date(timeIntervalSinceNow: 60 * 60)
+        try? BGTaskScheduler.shared.submit(req)
+    }
+
+    static func scheduleRefreshAsync() async { scheduleRefresh() }
 
     @MainActor static func makeModel() -> AppModel {
         #if DEBUG

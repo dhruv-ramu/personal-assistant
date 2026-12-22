@@ -89,9 +89,41 @@ public struct TaskDTO: Decodable, Sendable, Identifiable, Equatable, Hashable {
     public let notificationsMuted: Bool?
     public let dueSourceText: String?
     public let reminderSummary: ReminderSummaryDTO?
+    // Gate B3
+    public let recurrence: RecurrenceDTO?
+    public let seriesId: String?
+    public let occurrenceIndex: Int?
 
     public var isOpen: Bool { state != "completed" && state != "cancelled" }
     public var isWaiting: Bool { state == "waiting" || state == "blocked" }
+}
+
+public struct RecurrenceDTO: Codable, Sendable, Equatable, Hashable {
+    public var freq: String            // daily | weekly | monthly
+    public var interval: Int
+    public var weekdays: [Int]         // 0 = Monday
+    public var monthDayRule: String    // last_day | skip
+    public var count: Int?
+    public var until: String?          // YYYY-MM-DD
+    public var description: String?    // server-rendered, response only
+
+    public init(freq: String, interval: Int = 1, weekdays: [Int] = [], monthDayRule: String = "last_day",
+                count: Int? = nil, until: String? = nil) {
+        self.freq = freq; self.interval = interval; self.weekdays = weekdays; self.monthDayRule = monthDayRule
+        self.count = count; self.until = until; self.description = nil
+    }
+
+    enum CodingKeys: String, CodingKey { case freq, interval, weekdays, monthDayRule, count, until, description }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(freq, forKey: .freq)
+        try c.encode(interval, forKey: .interval)
+        try c.encode(weekdays, forKey: .weekdays)
+        try c.encode(monthDayRule, forKey: .monthDayRule)
+        try c.encodeIfPresent(count, forKey: .count)
+        try c.encodeIfPresent(until, forKey: .until)
+    }
 }
 
 public struct ReminderSummaryDTO: Decodable, Sendable, Equatable, Hashable {
@@ -266,11 +298,12 @@ public struct TaskCreateRequest: Codable, Sendable, Equatable {
     public var securityDomain: String
     public var reminderPolicy: String?
     public var remindAt: String?
+    public var recurrence: RecurrenceDTO?
 
     public init(title: String, detail: String? = nil, priority: Int = 2, due: DueDTO = .none, securityDomain: String = "personal",
-                reminderPolicy: String? = nil, remindAt: String? = nil) {
+                reminderPolicy: String? = nil, remindAt: String? = nil, recurrence: RecurrenceDTO? = nil) {
         self.title = title; self.detail = detail; self.priority = priority; self.due = due; self.securityDomain = securityDomain
-        self.reminderPolicy = reminderPolicy; self.remindAt = remindAt
+        self.reminderPolicy = reminderPolicy; self.remindAt = remindAt; self.recurrence = recurrence
     }
 }
 
@@ -282,9 +315,31 @@ public struct TaskPatchRequest: Encodable, Sendable {
     public var securityDomain: String?
     public var reminderPolicy: String?
     public var notificationsMuted: Bool?
+    /// nil = leave unchanged; .some(nil) = stop repeating; .some(rule) = set.
+    public var recurrence: RecurrenceDTO??
     public init(title: String? = nil, detail: String? = nil, priority: Int? = nil, due: DueDTO? = nil,
-                securityDomain: String? = nil, reminderPolicy: String? = nil, notificationsMuted: Bool? = nil) {
+                securityDomain: String? = nil, reminderPolicy: String? = nil, notificationsMuted: Bool? = nil,
+                recurrence: RecurrenceDTO?? = nil) {
         self.title = title; self.detail = detail; self.priority = priority; self.due = due
         self.securityDomain = securityDomain; self.reminderPolicy = reminderPolicy; self.notificationsMuted = notificationsMuted
+        self.recurrence = recurrence
+    }
+
+    enum CodingKeys: String, CodingKey { case title, detail, priority, due, securityDomain, reminderPolicy, notificationsMuted, recurrence }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(title, forKey: .title)
+        try c.encodeIfPresent(detail, forKey: .detail)
+        try c.encodeIfPresent(priority, forKey: .priority)
+        try c.encodeIfPresent(due, forKey: .due)
+        try c.encodeIfPresent(securityDomain, forKey: .securityDomain)
+        try c.encodeIfPresent(reminderPolicy, forKey: .reminderPolicy)
+        try c.encodeIfPresent(notificationsMuted, forKey: .notificationsMuted)
+        switch recurrence {
+        case .none: break
+        case .some(.none): try c.encodeNil(forKey: .recurrence)
+        case .some(.some(let r)): try c.encode(r, forKey: .recurrence)
+        }
     }
 }

@@ -97,9 +97,9 @@ struct TodayView: View {
             ErrorBanner(e.userMessage) { Task { await model.load(app) } }
         case .loaded(let b):
             attention(b)
+            PlanCard()
             todayCard(b)
             upcoming(b)
-            checkIn
             sources(b)
         }
     }
@@ -139,18 +139,6 @@ struct TodayView: View {
                 NavigationLink(value: t) { PriorityTaskCard(task: t, homeTimeZone: app.homeTimeZone) }
                     .buttonStyle(.plain)
             }
-        }
-        .card()
-    }
-
-    private var checkIn: some View {
-        VStack(alignment: .leading, spacing: Theme.Space.s) {
-            SectionHeader(title: "Daily check-in")
-            HStack {
-                Button("Plan today") { model.laterFeature = .planToday }.buttonStyle(.bordered)
-                Button("Evening review") { model.laterFeature = .planToday }.buttonStyle(.bordered)
-            }
-            .frame(minHeight: Theme.minTapTarget)
         }
         .card()
     }

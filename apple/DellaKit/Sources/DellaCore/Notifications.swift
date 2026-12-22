@@ -10,7 +10,9 @@ public enum NotificationIDs {
     public static let reminderPrefix = "della.rem."
     public static let provisionalSnoozePrefix = "della.psnooze."
     public static let testPrefix = "della.test."
+    public static let checkInPrefix = "della.checkin."
     public static let category = "DELLA_REMINDER"
+    public static let checkInCategory = "DELLA_CHECKIN"
     public static let acknowledge = "ACKNOWLEDGE"
     public static let snooze15 = "SNOOZE_15"
     public static let openTask = "OPEN_TASK"
@@ -26,6 +28,8 @@ public enum NotificationIDs {
         public static let revision = "schedule_revision"
         public static let taskVersion = "task_version"
         public static let provisional = "provisional"
+        public static let checkIn = "check_in"   // morning_checkin | evening_review
+        public static let date = "date"
     }
 }
 
@@ -163,7 +167,9 @@ public struct SystemNotificationCenter: NotificationCenterClient {
         let open = UNNotificationAction(identifier: NotificationIDs.openTask, title: "Open Task", options: [.foreground])
         let cat = UNNotificationCategory(identifier: NotificationIDs.category, actions: [ack, snooze, open],
                                          intentIdentifiers: [], options: [])
-        center.setNotificationCategories([cat])
+        let checkIn = UNNotificationCategory(identifier: NotificationIDs.checkInCategory, actions: [],
+                                             intentIdentifiers: [], options: [])
+        center.setNotificationCategories([cat, checkIn])
         #endif
     }
 

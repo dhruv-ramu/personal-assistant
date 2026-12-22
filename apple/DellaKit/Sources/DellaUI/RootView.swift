@@ -52,6 +52,9 @@ struct MainTabs: View {
         }
         .sheet(isPresented: $showSettings) { SettingsView() }
         // Notification tap / "Open Task": route to Task Detail (auth is already required to be here).
+        .onChange(of: app.reminders.checkInRoute, initial: true) { _, route in
+            if route != nil { showSettings = false; tab = .today }
+        }
         .onChange(of: app.reminders.deepLinkTaskId, initial: true) { _, id in
             guard let id else { return }
             showSettings = false

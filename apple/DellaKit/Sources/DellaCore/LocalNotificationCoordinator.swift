@@ -27,6 +27,7 @@ public struct ReconcilePlan: Sendable, Equatable {
     public let desired: [ScheduleItemDTO]
     public let toAdd: [ScheduleItemDTO]
     public let toRemove: [String]
+    public var checkInsToAdd: [CheckInDTO] = []
 }
 
 public enum ScheduleReconciler {
@@ -41,8 +42,12 @@ public enum ScheduleReconciler {
         let desiredIds = Set(desired.map(\.requestId))
         let pendingIds = Set(pending.map(\.id))
         let confirmedSnoozeParents = Set(schedule.items.filter { $0.kind == "snooze" }.compactMap(\.parentReminderId))
+        let now0 = now
+        let checkIns = (schedule.checkIns ?? []).filter { (DellaDates.parseInstant($0.fireAt) ?? .distantPast) > now0 }
+        let checkInIds = Set(checkIns.map(\.requestId))
         var remove: [String] = []
         for p in pending {
+            if p.id.hasPrefix(NotificationIDs.checkInPrefix), !checkInIds.contains(p.id) { remove.append(p.id) }
             if p.id.hasPrefix(NotificationIDs.reminderPrefix), !desiredIds.contains(p.id) { remove.append(p.id) }
             if p.id.hasPrefix(NotificationIDs.provisionalSnoozePrefix) {
                 let rid = String(p.id.dropFirst(NotificationIDs.provisionalSnoozePrefix.count))
@@ -50,7 +55,8 @@ public enum ScheduleReconciler {
             }
         }
         let add = desired.filter { !pendingIds.contains($0.requestId) }
-        return ReconcilePlan(desired: desired, toAdd: add, toRemove: remove.sorted())
+        return ReconcilePlan(desired: desired, toAdd: add, toRemove: remove.sorted(),
+                             checkInsToAdd: checkIns.filter { !pendingIds.contains($0.requestId) })
     }
 }
 
@@ -177,12 +183,20 @@ public actor LocalNotificationCoordinator {
                     failed.append(FailedRequestDTO(requestId: item.requestId, errorCode: "ios_rejected"))
                 }
             }
+            for c in plan.checkInsToAdd {
+                guard let at = DellaDates.parseInstant(c.fireAt) else { continue }
+                try? await center.add(LocalRequest(
+                    id: c.requestId, title: c.displayTitle, body: c.displayBody, fireAt: at,
+                    categoryId: NotificationIDs.checkInCategory, threadId: "della.checkin",
+                    userInfo: [NotificationIDs.Key.checkIn: c.kind, NotificationIDs.Key.date: c.date]))
+            }
         }
         // Confirm from what iOS actually holds, not from what we asked for.
         let after = await center.pending()
         let held = Set(after.map(\.id))
         let confirmed = plan.desired.map(\.requestId).filter { held.contains($0) }
         let failedIds = failed.map(\.requestId)
+        // Receipts and counts cover task reminders only; check-ins aren't server reminder rows.
         let managed = after.filter { $0.id.hasPrefix(NotificationIDs.reminderPrefix) || $0.id.hasPrefix(NotificationIDs.provisionalSnoozePrefix) }
         let next = managed.compactMap(\.fireAt).min()
         let fmt = Date.ISO8601FormatStyle()

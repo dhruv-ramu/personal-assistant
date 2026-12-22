@@ -265,6 +265,16 @@ public actor DellaAPI {
         try await call("GET", "/v1/briefings/today", query: date.map { [URLQueryItem(name: "date", value: $0)] } ?? [])
     }
 
+    public func plan(date: String) async throws -> PlanResponseDTO { try await call("GET", "/v1/plans/\(date)") }
+
+    public func savePlan(date: String, _ req: PlanRequest, version: Int?) async throws -> PlanResponseDTO {
+        try await call("PUT", "/v1/plans/\(date)", body: req, headers: version.map { ["If-Match": "\"\($0)\""] } ?? [:])
+    }
+
+    public func reviewPlan(date: String) async throws -> PlanResponseDTO {
+        try await call("POST", "/v1/plans/\(date)/review", body: [String: String]())
+    }
+
     // MARK: plumbing
 
     private func callEnvelope<T: Decodable & Sendable>(_ method: String, _ path: String, query: [URLQueryItem]) async throws -> Envelope<T> {

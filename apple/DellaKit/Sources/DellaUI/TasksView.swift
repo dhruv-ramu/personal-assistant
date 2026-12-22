@@ -73,7 +73,7 @@ struct TasksView: View {
                 content
             }
             .navigationTitle("Tasks")
-            .searchable(text: $model.search, prompt: "Search tasks")
+            .searchable(text: $model.search, prompt: "Search")
             .navigationDestination(for: TaskDTO.self) { TaskDetailView(taskId: $0.id) }
             .navigationDestination(for: String.self) { TaskDetailView(taskId: $0) }
             .toolbar {
@@ -172,7 +172,6 @@ struct TaskDetailView: View {
     @State private var error: DellaError?
     @State private var busy = false
     @State private var editing = false
-    @State private var later: LaterFeature?
 
     var body: some View {
         Group {
@@ -196,7 +195,6 @@ struct TaskDetailView: View {
         .sheet(isPresented: $editing, onDismiss: { Task { await load() } }) {
             if case .loaded(let t) = state { TaskEditorView(existing: t) }
         }
-        .sheet(item: $later) { f in FeatureLaterSheet(feature: f.id, gate: f.gate, detail: f.detail) }
         .task(id: app.reminders.changeToken) { await load() }
     }
 
@@ -219,8 +217,11 @@ struct TaskDetailView: View {
                 LabeledContent("Version", value: String(t.version))
             }
             remindersSection(t)
-            Section("Repeat") {
-                Button("Repeating tasks — coming later") { later = .recurrence }
+            if let r = t.recurrence {
+                Section("Repeat") {
+                    LabeledContent("Repeats", value: r.description ?? r.freq.capitalized)
+                    if let i = t.occurrenceIndex { LabeledContent("Occurrence", value: "#\(i + 1)") }
+                }
             }
             Section("Origin") {
                 LabeledContent("Source", value: sourceLabel(t.source.kind))
@@ -333,6 +334,14 @@ final class TaskEditorModel {
     var timezone = TimeZone.current.identifier
     var domain = "personal"
     var policy = "default"
+    // Repeat
+    var repeatFreq = "never"   // never | daily | weekly | monthly
+    var repeatInterval = 1
+    var repeatWeekdays: Set<Int> = []
+    var monthDayRule = "last_day"
+    var repeatEnd = "never"    // never | count | until
+    var repeatCount = 5
+    var repeatUntil = Date.now.addingTimeInterval(86_400 * 60)
     var policies: [ReminderPolicyDTO] = []
     var preview: ReminderPreviewDTO?
     var previewError: String?
@@ -346,6 +355,12 @@ final class TaskEditorModel {
         guard let t else { return }
         title = t.title; detail = t.detail ?? ""; priority = t.priority; domain = t.domain ?? "personal"
         policy = t.reminderPolicy ?? "default"
+        if let r = t.recurrence {
+            repeatFreq = r.freq; repeatInterval = r.interval; repeatWeekdays = Set(r.weekdays); monthDayRule = r.monthDayRule
+            if let c = r.count { repeatEnd = "count"; repeatCount = c }
+            if let u = r.until, let c = DellaDates.parseDay(u),
+               let d = Calendar(identifier: .gregorian).date(from: c) { repeatEnd = "until"; repeatUntil = d }
+        }
         switch t.due.kind {
         case .none: dueMode = .none
         case .date:
@@ -379,6 +394,18 @@ final class TaskEditorModel {
     }
 
     var policySlug: String? { policy == "default" ? nil : policy }
+
+    var recurrence: RecurrenceDTO? {
+        guard repeatFreq != "never", dueMode != .none else { return nil }
+        var until: String?
+        if repeatEnd == "until" {
+            let c = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day], from: repeatUntil)
+            until = String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
+        }
+        return RecurrenceDTO(freq: repeatFreq, interval: repeatInterval,
+                             weekdays: repeatFreq == "weekly" ? repeatWeekdays.sorted() : [],
+                             monthDayRule: monthDayRule, count: repeatEnd == "count" ? repeatCount : nil, until: until)
+    }
     var applicablePolicies: [ReminderPolicyDTO] {
         policies.filter { dueMode == .dateOnly ? $0.appliesTo == "date_only" : $0.appliesTo == "timed" }
     }
@@ -401,7 +428,8 @@ final class TaskEditorModel {
 
     var request: TaskCreateRequest {
         TaskCreateRequest(title: title.trimmingCharacters(in: .whitespaces), detail: detail.isEmpty ? nil : detail,
-                          priority: priority, due: due, securityDomain: domain, reminderPolicy: policySlug)
+                          priority: priority, due: due, securityDomain: domain, reminderPolicy: policySlug,
+                          recurrence: recurrence)
     }
 
     var canSave: Bool { !saving && !title.trimmingCharacters(in: .whitespaces).isEmpty && (previewError == nil || previewError?.hasPrefix("Reminder times will") == true) }
@@ -419,7 +447,8 @@ struct TaskEditorView: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("What needs to get done?", text: $model.title)
+                    TextField("What needs to get done?", text: $model.title, axis: .vertical)
+                        .lineLimit(1...4)
                         .accessibilityIdentifier("editor.title")
                     TextField("Notes (optional)", text: $model.detail, axis: .vertical)
                 }
@@ -463,6 +492,7 @@ struct TaskEditorView: View {
                         Text("These are the exact times Della will schedule. Times already in the past are skipped, never sent all at once.")
                     }
                 }
+                if model.dueMode != .none { repeatSection }
                 if let e = model.error { Section { ErrorBanner(e.userMessage) { Task { await save() } } } }
             }
             .navigationTitle(existing == nil ? "New task" : "Edit task")
@@ -483,6 +513,51 @@ struct TaskEditorView: View {
                 try? await Task.sleep(for: .milliseconds(300))  // debounce typing/scrolling
                 await model.refreshPreview(app)
             }
+        }
+    }
+
+    @ViewBuilder private var repeatSection: some View {
+        Section {
+            Picker("Repeat", selection: $model.repeatFreq) {
+                Text("Never").tag("never"); Text("Daily").tag("daily"); Text("Weekly").tag("weekly"); Text("Monthly").tag("monthly")
+            }
+            .accessibilityIdentifier("editor.repeat")
+            if model.repeatFreq != "never" {
+                Stepper("Every \(model.repeatInterval) \(unit)", value: $model.repeatInterval, in: 1...12)
+                if model.repeatFreq == "weekly" {
+                    HStack {
+                        ForEach(Array(["M", "T", "W", "T", "F", "S", "S"].enumerated()), id: \.offset) { i, d in
+                            let on = model.repeatWeekdays.contains(i)
+                            Button(d) { if on { model.repeatWeekdays.remove(i) } else { model.repeatWeekdays.insert(i) } }
+                                .buttonStyle(.bordered).tint(on ? Theme.accent : .secondary)
+                                .accessibilityLabel(Calendar.current.weekdaySymbols[(i + 1) % 7])
+                                .accessibilityAddTraits(on ? .isSelected : [])
+                        }
+                    }
+                }
+                if model.repeatFreq == "monthly" {
+                    Picker("Short months", selection: $model.monthDayRule) {
+                        Text("Use last day").tag("last_day"); Text("Skip").tag("skip")
+                    }
+                }
+                Picker("Ends", selection: $model.repeatEnd) {
+                    Text("Never").tag("never"); Text("After a number").tag("count"); Text("On a date").tag("until")
+                }
+                if model.repeatEnd == "count" { Stepper("\(model.repeatCount) times", value: $model.repeatCount, in: 1...1000) }
+                if model.repeatEnd == "until" { DatePicker("End date", selection: $model.repeatUntil, displayedComponents: .date) }
+            }
+        } header: { Text("Repeat") } footer: {
+            if model.repeatFreq != "never" {
+                Text("The next one is created when you complete this one. Completing one never completes the others.")
+            }
+        }
+    }
+
+    private var unit: String {
+        switch model.repeatFreq {
+        case "daily": model.repeatInterval == 1 ? "day" : "days"
+        case "weekly": model.repeatInterval == 1 ? "week" : "weeks"
+        default: model.repeatInterval == 1 ? "month" : "months"
         }
     }
 
@@ -526,7 +601,8 @@ struct TaskEditorView: View {
                 let r = model.request
                 _ = try await api.updateTask(id: t.id, version: t.version,
                                              TaskPatchRequest(title: r.title, detail: r.detail, priority: r.priority, due: r.due,
-                                                              securityDomain: r.securityDomain, reminderPolicy: r.reminderPolicy ?? t.reminderPolicy))
+                                                              securityDomain: r.securityDomain, reminderPolicy: r.reminderPolicy ?? t.reminderPolicy,
+                                                              recurrence: recurrenceChange(from: t)))
                 // If-Match makes a retried edit safe: a replay after success is a visible conflict.
             } else {
                 _ = try await api.createTask(model.request, idempotencyKey: "ios:\(model.clientId.uuidString.lowercased())")
@@ -542,6 +618,16 @@ struct TaskEditorView: View {
             model.error = e  // entered text is preserved; Retry is offered
             app.report(e)
         } catch { model.error = .decoding }
+    }
+}
+
+extension TaskEditorView {
+    /// Only send `recurrence` when it changed: nil = untouched, .some(nil) = stop repeating.
+    func recurrenceChange(from t: TaskDTO) -> RecurrenceDTO?? {
+        let new = model.recurrence
+        var old = t.recurrence
+        old?.description = nil
+        return new == old ? nil : .some(new)
     }
 }
 

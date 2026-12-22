@@ -16,6 +16,8 @@ public final class ReminderCenter {
     public var banner: String?
     /// Set by a notification tap; MainTabs routes it to Task Detail.
     public var deepLinkTaskId: String?
+    /// Set by a check-in notification tap ("morning_checkin" | "evening_review"); Today opens it.
+    public var checkInRoute: String?
     /// Bumped whenever reminder/task state may have changed so screens reload.
     public private(set) var changeToken = 0
     /// Post-confirmation wording for chat proposals, keyed by message id. Only says reminders are
@@ -205,7 +207,8 @@ public final class ReminderCenter {
         case NotificationIDs.snooze15:
             if let rid { await snooze(reminderId: rid, taskId: tid, taskVersion: version) }
         default:  // default tap or OPEN_TASK
-            if let tid { deepLinkTaskId = tid }
+            if let kind = userInfo[NotificationIDs.Key.checkIn] { checkInRoute = kind }
+            else if let tid { deepLinkTaskId = tid }
         }
     }
 

@@ -58,6 +58,8 @@ public struct ScheduleDTO: Codable, Sendable, Equatable {
     public let items: [ScheduleItemDTO]
     public let counts: Counts
     public let clientPolicy: ClientPolicy
+    /// Opt-in morning/evening check-ins (finite, dated). Optional so older servers decode.
+    public var checkIns: [CheckInDTO]?
 
     public init(scheduleRevision: Int, items: [ScheduleItemDTO], now: Date = .now, maxPending: Int = 48, reserve: Int = 8,
                 expiresAt: Date? = nil, localNotificationsEnabled: Bool = true) {
@@ -70,6 +72,42 @@ public struct ScheduleDTO: Codable, Sendable, Equatable {
         counts = Counts(pendingInHorizon: items.count, pendingBeyondHorizon: 0, selectedForDevice: items.count, omittedByCap: 0)
         clientPolicy = ClientPolicy(maxPending: maxPending, highPriorityReserve: reserve, reconcileOnForeground: true, staleAfterSeconds: 86_400)
     }
+}
+
+public struct CheckInDTO: Codable, Sendable, Equatable, Hashable {
+    public let requestId: String
+    public let kind: String      // morning_checkin | evening_review
+    public let date: String
+    public let fireAt: String
+    public let displayTitle: String
+    public let displayBody: String
+    public init(requestId: String, kind: String, date: String, fireAt: String, displayTitle: String, displayBody: String) {
+        self.requestId = requestId; self.kind = kind; self.date = date; self.fireAt = fireAt
+        self.displayTitle = displayTitle; self.displayBody = displayBody
+    }
+}
+
+public struct PlanDTO: Decodable, Sendable, Equatable {
+    public let date: String
+    public let taskIds: [String]
+    public let tasks: [TaskDTO]
+    public let note: String?
+    public let confirmedAt: String
+    public let reviewedAt: String?
+    public let version: Int
+}
+
+public struct PlanResponseDTO: Decodable, Sendable, Equatable {
+    public let date: String
+    public let plan: PlanDTO?
+    public let suggested: [TaskDTO]
+    public let note: String
+}
+
+public struct PlanRequest: Encodable, Sendable {
+    public let taskIds: [String]
+    public let note: String?
+    public init(taskIds: [String], note: String? = nil) { self.taskIds = taskIds; self.note = note }
 }
 
 public struct FailedRequestDTO: Codable, Sendable, Equatable {
@@ -161,6 +199,10 @@ public struct NotificationPrefsPatch: Encodable, Sendable, Equatable {
     public var quietHighPriorityAction: String?
     public var redactOnLockScreen: Bool?
     public var escalationEnabled: Bool?
+    public var morningCheckinEnabled: Bool?
+    public var morningCheckinTime: String?
+    public var eveningReviewEnabled: Bool?
+    public var eveningReviewTime: String?
     public init() {}
 }
 

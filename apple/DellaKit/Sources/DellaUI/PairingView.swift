@@ -27,7 +27,7 @@ public struct PairingView: View {
                     Section { ErrorBanner(DellaError.deviceRevoked.userMessage) }
                 }
                 Section {
-                    TextField("8-character code", text: $code)
+                    TextField("Code", text: $code)
                         .font(.title2.monospaced())
                         .focused($codeFocused)
                         .autocorrectionDisabled()

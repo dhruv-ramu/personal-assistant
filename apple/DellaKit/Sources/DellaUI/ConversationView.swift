@@ -277,6 +277,7 @@ struct ConversationView: View {
     @State private var showPhotos = false
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var showFiles = false
+    @State private var showCamera = false
     @State private var showRecorder = false
     @State private var isAtBottom = true
     @FocusState private var composerFocused: Bool
@@ -305,6 +306,12 @@ struct ConversationView: View {
         .fileImporter(isPresented: $showFiles, allowedContentTypes: [.pdf, .plainText, .mpeg4Audio, .wav],
                       allowsMultipleSelection: false) { result in importFile(result) }
         #if os(iOS)
+        .fullScreenCover(isPresented: $showCamera) {
+            CameraPicker { raw in
+                if let jpeg = MediaPrep.jpeg(from: raw) { model.attach(kind: "image", filename: "camera.jpg", data: jpeg, app) }
+            }
+            .ignoresSafeArea()
+        }
         .sheet(isPresented: $showRecorder) {
             VoiceRecorderSheet(onSend: { data, art in
                 model.attach(kind: "audio", filename: "voice-note.m4a", data: data, app, artifact: art)
@@ -416,6 +423,9 @@ struct ConversationView: View {
     private var composer: some View {
         HStack(alignment: .bottom, spacing: Theme.Space.s) {
             Menu {
+                #if os(iOS)
+                Button { Task { await openCamera() } } label: { Label("Take Photo", systemImage: "camera") }
+                #endif
                 Button { showPhotos = true } label: { Label("Photo Library", systemImage: "photo.on.rectangle") }
                 Button { showFiles = true } label: { Label("Choose File", systemImage: "doc") }
                 #if os(iOS)
@@ -455,6 +465,16 @@ struct ConversationView: View {
     }
 
     // MARK: importing
+
+    #if os(iOS)
+    private func openCamera() async {
+        switch await CameraAccess.request() {
+        case .available: showCamera = true
+        case .denied: model.actionError = .validation("Camera access is off for Della. Turn it on in iOS Settings › Della › Camera.")
+        case .unavailable: model.actionError = .validation("This device has no camera available (the simulator doesn't).")
+        }
+    }
+    #endif
 
     private func importPhotos() async {
         let items = photoItems

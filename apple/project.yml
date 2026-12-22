@@ -31,6 +31,9 @@ targets:
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         ITSAppUsesNonExemptEncryption: false
+        NSCameraUsageDescription: Della uses the camera only when you tap Take Photo to attach a picture to a message.
+        BGTaskSchedulerPermittedIdentifiers: [della.refresh]
+        UIBackgroundModes: [fetch]
         NSMicrophoneUsageDescription: Della records voice notes only while you hold the record screen open. Recordings are sent to your own Della server.
         # Allows http://localhost for the simulator talking to the local dev server only.
         NSAppTransportSecurity:

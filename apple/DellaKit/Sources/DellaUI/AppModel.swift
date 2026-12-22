@@ -90,6 +90,12 @@ public final class AppModel {
         if wasOffline, phase == .paired, !isDemo { Task { await reminders.sync(reason: "network_recovered") } }
     }
 
+    /// Background app refresh (BGAppRefreshTask): flush queued actions and reconcile the schedule.
+    public func backgroundRefresh() async {
+        guard phase == .paired, !isDemo else { return }
+        await reminders.sync(reason: "background_refresh")
+    }
+
     /// Called when the app returns to the foreground.
     public func becameActive() async {
         guard phase == .paired else { return }

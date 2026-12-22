@@ -261,3 +261,35 @@ private actor FakeActionAPI: ReminderActionAPI {
         #expect(fired?.stateLabel.lowercased().contains("delivered") == false)
     }
 }
+
+@Suite struct GateB3ClientTests {
+    @Test func checkInsAreScheduledAndStaleOnesRemoved() async {
+        let center = InMemoryNotificationCenter()
+        await center.seed(LocalRequest(id: "della.checkin.morning_checkin.2020-01-01", title: "old", body: "",
+                                       fireAt: t0.addingTimeInterval(60)))
+        var sch = ScheduleDTO(scheduleRevision: 4, items: [item(1, minutes: 60)], now: t0)
+        sch.checkIns = [
+            CheckInDTO(requestId: "della.checkin.evening_review.2027-01-05", kind: "evening_review", date: "2027-01-05",
+                       fireAt: DellaDates.iso(t0.addingTimeInterval(3600)), displayTitle: "Evening review", displayBody: "b"),
+            CheckInDTO(requestId: "della.checkin.morning_checkin.2027-01-04", kind: "morning_checkin", date: "2027-01-04",
+                       fireAt: DellaDates.iso(t0.addingTimeInterval(-60)), displayTitle: "past", displayBody: "b"),
+        ]
+        let api = FakeScheduleAPI([sch])
+        let report = await coordinator(api, center).sync()
+        let ids = Set(await center.requests.keys)
+        #expect(ids == ["della.rem.r1", "della.checkin.evening_review.2027-01-05"])
+        let checkIn = await center.requests["della.checkin.evening_review.2027-01-05"]
+        #expect(checkIn?.userInfo[NotificationIDs.Key.checkIn] == "evening_review")
+        // Receipts report task reminders only.
+        #expect(report.confirmedIds == ["della.rem.r1"] && report.pendingCount == 1)
+    }
+
+    @Test func patchSendsNullOnlyToStopRepeating() throws {
+        let enc = JSONEncoder(); enc.keyEncodingStrategy = .convertToSnakeCase
+        func json(_ p: TaskPatchRequest) throws -> String { String(decoding: try enc.encode(p), as: UTF8.self) }
+        #expect(try !json(TaskPatchRequest(title: "x")).contains("recurrence"))
+        #expect(try json(TaskPatchRequest(recurrence: .some(nil))).contains("\"recurrence\":null"))
+        let weekly = try json(TaskPatchRequest(recurrence: .some(RecurrenceDTO(freq: "weekly", weekdays: [0, 2]))))
+        #expect(weekly.contains("\"freq\":\"weekly\"") && weekly.contains("\"month_day_rule\":\"last_day\"") && !weekly.contains("description"))
+    }
+}
