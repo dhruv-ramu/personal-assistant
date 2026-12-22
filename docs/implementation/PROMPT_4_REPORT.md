@@ -29,6 +29,13 @@ bubble shows "Create task “…”?" while the confirmation card carries the fu
 Anthropic: **$0.046** of the $5 cap (includes one owner chat from the iPhone, $0.0099).
 OpenAI: $0 (transcription not configured: model id and per-minute price not set).
 
+## Built in the same session (offline, no paid calls)
+Recurrence, daily plan/review, check-ins, camera capture, background refresh, accessibility audit
+(XCUITest `performAccessibilityAudit`, dark mode + largest text, all screens pass; contrast flags on
+system secondary text recorded as warnings), refresh grace window, memory search, sync feed +
+offline cache, widget, Share Extension, App Intents, Calendar/Contacts, macOS companion
+(ADR-0004). Tests at the end: backend 210, Swift 46, simulator UI tour + accessibility audit pass.
+
 ## Still to do in Prompt 4
 Transcription (needs `DELLA_TRANSCRIPTION_MODEL_ID` + verified price), device checklist with the
 owner, APNs (not enrolled), Caddy/VPS.

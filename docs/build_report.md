@@ -94,3 +94,12 @@ predicate (receipts 500), stale reminder count in the completion response, an of
 after pairing, and the repo-root `.env` not reaching Docker Compose (Makefile now passes
 `--env-file .env`). **Not verified:** physical iPhone (alerts while locked/backgrounded, real
 notification taps), APNs (not implemented), Docker image rebuild (Docker Desktop networking), live AI.
+
+## Gate B3/C session — 2026-12-22
+Docker Desktop recovered (force restart) and `make up` now builds and runs the full stack; the
+Tailscale route serves the API to the owner's iPhone (tailnet only). Live Anthropic smoke test:
+11 cases, $0.046 total. Built and tested: migrations 0005-0008, 210 backend tests, 46 Swift tests,
+simulator UI tour and accessibility audit, signed device builds with widget + share extensions,
+macOS companion launch. Bugs found and fixed: first settings save for a new owner conflicted;
+lost refresh responses signed devices out (grace window). Not verified: the owner's physical
+iPhone checklist, live transcription, APNs.

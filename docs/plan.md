@@ -22,14 +22,18 @@ See docs/implementation/PROMPT_3_TEST_REPORT.md and ADR-0003. Verified with auto
 iOS simulator; **physical iPhone checklist not run yet**; APNs not built (needs the paid Apple
 Developer Program). Check-ins and recurrence show "Coming later".
 
-## Gate B3 / Prompt 4 — go live (next; needs keys/.env, the iPhone, Docker)
-`PROMPT_4_CLAUDE_CODE.md`: live Anthropic chat/vision/tool proposals with capped smoke tests and
-cost reconciliation; live transcription; device verification of chat and reminders over a private
-tunnel; Docker rebuild; optional APNs with a local-first dedup policy; accessibility pass.
+## Gate B3 — go live + finish Prompt 3 leftovers ✅ mostly (2026-12-22)
+Live Anthropic verified (11 cases, $0.046; docs/implementation/PROMPT_4_REPORT.md). Built:
+recurrence, daily plan + review, opt-in check-ins, camera, background refresh, accessibility audit
+(dark + largest text), refresh-token grace window. Still open: live transcription (needs model id +
+price), iPhone hardware checklist with the owner, APNs (paid program).
 
-## Gate C — memory, offline sync, Mac
-SQLite/GRDB vs SwiftData ADR; `/v1/sync/changes`; memory search (FTS + pgvector, domain filter
-before ranking); Share Extension; widgets; macOS menu-bar companion; Face ID lock.
+## Gate C — memory, offline sync, Mac ✅ core built (2026-12-22, ADR-0004)
+Done: memories with provenance/corrections, hybrid search (FTS + RRF; embeddings not configured),
+chat grounding, read-sync feed + offline cache, widget, Share Extension, Siri/Shortcuts intents,
+Apple Calendar "Next up" and Contacts birthdays (on-device), macOS menu-bar companion.
+Open: embedding provider choice, Face ID app lock, device-key-bound pairing (B11), Mac folder
+indexing, contact identity merge queue.
 
 ## Gate D — connectors (policy-gated)
 Google Calendar (read-only, production OAuth) → Contacts/People → Drive `drive.file` →
