@@ -8,6 +8,7 @@ permissions:
 jobs:
   backend:
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     services:
       db:
         image: pgvector/pgvector:pg17@sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061
@@ -48,10 +49,17 @@ jobs:
 
   swift-package:
     runs-on: macos-15
+    # Fail fast if GitHub has no macOS runner free instead of hanging for the default 6 hours.
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: apple/DellaKit
     steps:
       - uses: actions/checkout@v4
+      # Newest stable Xcode on the runner (the default can lag the local toolchain).
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - run: swift --version
       - run: swift build
       - run: swift test

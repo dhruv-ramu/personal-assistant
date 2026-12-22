@@ -26,9 +26,15 @@ final class CalendarSource {
     }
 
     func connect() async {
-        let ok = (try? await store.requestFullAccessToEvents()) ?? false
+        let ok = await Self.requestAccess()
         access = ok ? .granted : .denied
-        if ok { load() }
+        if ok { store.reset(); load() }
+    }
+
+    /// Off the main actor with its own store: EKEventStore isn't Sendable, so the main-actor store
+    /// is never handed to an async call (Swift 6 strict concurrency, older compilers included).
+    nonisolated private static func requestAccess() async -> Bool {
+        (try? await EKEventStore().requestFullAccessToEvents()) ?? false
     }
 
     func load(now: Date = .now) {
@@ -96,8 +102,12 @@ final class ContactsSource {
     }
 
     func connect() async {
-        _ = try? await store.requestAccess(for: .contacts)
+        await Self.requestAccess()
         refreshStatus()
+    }
+
+    nonisolated private static func requestAccess() async {
+        _ = try? await CNContactStore().requestAccess(for: .contacts)
     }
 
     static func map(_ s: CNAuthorizationStatus) -> Access {
