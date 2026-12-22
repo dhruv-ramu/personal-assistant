@@ -16,6 +16,7 @@ from sqlalchemy import (
     BigInteger,
     Boolean,
     CheckConstraint,
+    Computed,
     Date,
     DateTime,
     ForeignKey,
@@ -29,7 +30,7 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -292,7 +293,13 @@ class ArtifactSegment(Base):
     start_offset: Mapped[int] = mapped_column(Integer)
     end_offset: Mapped[int] = mapped_column(Integer)
     created_at: Mapped[datetime] = _ts()
-    __table_args__ = (UniqueConstraint("artifact_id", "ordinal"),)
+    search_tsv: Mapped[Any] = mapped_column(
+        TSVECTOR, Computed("to_tsvector('english', coalesce(text, ''))", persisted=True)
+    )
+    __table_args__ = (
+        UniqueConstraint("artifact_id", "ordinal"),
+        Index("artifact_segments_search_idx", "search_tsv", postgresql_using="gin"),
+    )
 
 
 class MessageAttachment(Base):
@@ -337,7 +344,19 @@ class Memory(Base):
     source_confidence: Mapped[str] = mapped_column(String(20))
     superseded_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("memories.id"))
     classification: Mapped[str] = mapped_column(String(20), default="private")
+    # Gate C: owner note, soft delete, lexical index (generated, never written by the app).
+    note: Mapped[str | None] = mapped_column(String(2000))
+    deleted_at: Mapped[datetime | None] = _ts(nullable=True)
+    search_tsv: Mapped[Any] = mapped_column(
+        TSVECTOR,
+        Computed(
+            "to_tsvector('english', coalesce(subject_text, '') || ' ' || coalesce(predicate, '')"
+            " || ' ' || coalesce(object_text, '') || ' ' || coalesce(note, ''))",
+            persisted=True,
+        ),
+    )
     __table_args__ = (
+        Index("memories_search_idx", "search_tsv", postgresql_using="gin"),
         CheckConstraint(
             "kind IN ('semantic','episodic','procedural','prospective','spatial','decision')",
             name="memories_kind",

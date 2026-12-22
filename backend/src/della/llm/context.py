@@ -13,7 +13,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from della.config import Settings
+from della.domain import memory as memory_svc
 from della.domain.dates import zone
+from della.domain.domains import DomainScope
 from della.llm.chat import ChatMessage, ChatRequest, ImagePart, Part, TextPart
 from della.llm.registry import ModelCapabilities
 from della.media import artifacts as art_svc
@@ -234,7 +236,33 @@ def build(
         f"[context: owner timezone {tz}; local time {local_now.strftime('%A %d %B %Y, %H:%M %Z')}]"
     )
     last = msgs[-1]
-    msgs[-1] = ChatMessage(last.role, (clock, *last.parts))
+    prefix: list[TextPart] = [clock]
+    # Owner-confirmed memories from this conversation's domain only (never cross-domain).
+    mems = memory_svc.relevant_for_chat(
+        session,
+        owner_id=run.owner_id,
+        scope=DomainScope(by_slug={"_": current.domain_id}),
+        text=current.body or "",
+        now=now,
+    )
+    if mems:
+        lines = [
+            f"- {m.subject_text} {m.predicate.replace('_', ' ')}: {m.object_text} "
+            f"(recorded {m.recorded_at.date().isoformat()}, last confirmed "
+            f"{(m.last_confirmed_at or m.recorded_at).date().isoformat()})"
+            for m in mems
+        ]
+        prefix.append(
+            TextPart(
+                "[saved memories: notes the owner confirmed earlier; they may be outdated. "
+                'Use only if relevant and say "according to your saved note".]\n' + "\n".join(lines)
+            )
+        )
+        sources.extend(
+            {"kind": "memory", "memory_id": str(m.id), "filename": f"memory: {m.subject_text[:40]}"}
+            for m in mems
+        )
+    msgs[-1] = ChatMessage(last.role, (*prefix, *last.parts))
     req = ChatRequest(
         model=caps,
         system=SYSTEM_PROMPT,
