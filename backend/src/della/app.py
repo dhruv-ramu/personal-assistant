@@ -23,6 +23,7 @@ from della.api.v1 import (
     integrations,
     memories,
     reminders,
+    suggestions,
     sync,
     tasks,
 )
@@ -165,6 +166,7 @@ def create_app(settings: Settings | None = None, clock: Clock | None = None) -> 
         reminders.router,
         memories.router,
         sync.router,
+        suggestions.router,
     ):
         app.include_router(router)
     return app

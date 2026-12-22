@@ -280,6 +280,14 @@ public actor DellaAPI {
         try await call("POST", "/v1/plans/\(date)/review", body: [String: String]())
     }
 
+    // MARK: Gate E — proactive suggestions
+
+    public func suggestions() async throws -> SuggestionsDTO { try await call("GET", "/v1/suggestions") }
+
+    public func dismissSuggestion(key: String) async throws {
+        let _: [String: String] = try await call("POST", "/v1/suggestions/\(key)/dismiss", body: [String: String]())
+    }
+
     // MARK: Gate C — read sync
 
     public func syncChanges(after: String?) async throws -> SyncPageDTO {

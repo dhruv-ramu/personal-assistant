@@ -80,3 +80,21 @@ public struct MemoryCorrectRequest: Encodable, Sendable {
         self.subject = subject; self.object = object; self.note = note
     }
 }
+
+public struct SuggestionDTO: Decodable, Sendable, Identifiable, Equatable {
+    public var id: String { key }
+    public let key: String
+    public let rule: String
+    public let title: String
+    public let body: String
+    public let why: String
+    public let actions: [String]
+    public let task: TaskDTO?
+    public let memoryId: String?
+}
+
+public struct SuggestionsDTO: Decodable, Sendable, Equatable {
+    public let suggestions: [SuggestionDTO]
+    public let total: Int
+    public let note: String
+}

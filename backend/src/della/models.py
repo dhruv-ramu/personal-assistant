@@ -826,6 +826,16 @@ class ChangeLog(Base):
     )
 
 
+class SuggestionDismissal(Base):
+    """Owner dismissed a proactive suggestion; it stays hidden until `hidden_until`."""
+
+    __tablename__ = "suggestion_dismissals"
+    owner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    key: Mapped[str] = mapped_column(String(120), primary_key=True)
+    dismissed_at: Mapped[datetime] = _ts()
+    hidden_until: Mapped[datetime] = _ts()
+
+
 class ScheduleRevision(Base):
     """Append-only log of schedule generations (why the owner's reminder set changed)."""
 

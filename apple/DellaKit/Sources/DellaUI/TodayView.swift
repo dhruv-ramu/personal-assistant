@@ -105,6 +105,7 @@ struct TodayView: View {
             ErrorBanner(e.userMessage) { Task { await model.load(app) } }
         case .loaded(let b):
             attention(b)
+            SuggestionsCard(openTasks: openTasks)
             PlanCard()
             NextUpCard()
             todayCard(b)
