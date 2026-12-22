@@ -291,4 +291,22 @@ public struct BriefingDTO: Decodable, Sendable, Equatable {
     public let coverageNote: String
     public let lastTaskChangeAt: String?
     public let notifications: NotificationStatusDTO
+    /// Present only when a calendar connector reports evidence (Gate D).
+    public let calendar: CalendarBriefingDTO?
 }
+
+public struct CalendarBriefingDTO: Decodable, Sendable, Equatable {
+    public struct Event: Decodable, Sendable, Equatable, Identifiable {
+        public let id: String
+        public let summary: String
+        public let location: String?
+        public let startAt: String?
+        public let endAt: String?
+        public let allDayDate: String?
+    }
+    public let status: String
+    public let events: [Event]
+    public let lastSuccessfulSyncAt: String?
+}
+
+public struct AuthorizeURLDTO: Decodable, Sendable { public let url: String; public let returnUrl: String }

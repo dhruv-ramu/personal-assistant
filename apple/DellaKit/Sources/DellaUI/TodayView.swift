@@ -107,6 +107,9 @@ struct TodayView: View {
             attention(b)
             SuggestionsCard(openTasks: openTasks)
             PlanCard()
+            if let cal = b.calendar, cal.status == "connected" || cal.status == "degraded" {
+                GoogleEventsCard(calendar: cal)
+            }
             NextUpCard()
             todayCard(b)
             upcoming(b)
@@ -160,6 +163,29 @@ struct TodayView: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("today.coverage")
+    }
+}
+
+/// Today's events from the connected Google Calendar, with freshness. Read-only.
+struct GoogleEventsCard: View {
+    let calendar: CalendarBriefingDTO
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.s) {
+            SectionHeader(title: "Google Calendar today")
+            if calendar.events.isEmpty { Text("No events today.").foregroundStyle(.secondary) }
+            ForEach(calendar.events) { e in
+                VStack(alignment: .leading) {
+                    Text(e.summary)
+                    Text(e.allDayDate != nil ? "All day" : (e.startAt.flatMap(DellaDates.parseInstant)?.formatted(date: .omitted, time: .shortened) ?? ""))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                .accessibilityElement(children: .combine)
+            }
+            Text(calendar.status == "degraded" ? "Sync delayed — may be out of date" :
+                 "Synced \(calendar.lastSuccessfulSyncAt.map(DellaDates.relative) ?? "recently")")
+                .font(.caption2).foregroundStyle(calendar.status == "degraded" ? Theme.warning : .secondary)
+        }
+        .card()
     }
 }
 

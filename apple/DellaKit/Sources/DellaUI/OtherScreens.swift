@@ -71,12 +71,16 @@ struct SettingsView: View {
                     case .failed(let e): ErrorBanner(e.userMessage) { Task { await model.load(app) } }
                     case .loaded(let list):
                         ForEach(list) { i in
-                            LabeledContent(i.label, value: i.connected ? "Connected" : "Not connected")
-                                .accessibilityHint("Available in \(i.availableIn)")
+                            if i.provider == "google_calendar" {
+                                GoogleCalendarRow(integration: i) { await model.load(app) }
+                            } else {
+                                LabeledContent(i.label, value: i.connected ? "Connected" : "Not connected")
+                                    .accessibilityHint("Available in \(i.availableIn)")
+                            }
                         }
                     }
                 } header: { Text("Integrations") } footer: {
-                    Text("Nothing is connected in this version. Della will show when each source last synced.")
+                    Text("Della shows when each source last synced and never treats stale data as current.")
                 }
                 Section {
                     if let ai = model.ai {

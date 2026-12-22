@@ -33,6 +33,9 @@ targets:
         CFBundleDisplayName: Della
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        CFBundleURLTypes:
+          - CFBundleURLName: della-return
+            CFBundleURLSchemes: [della]
         ITSAppUsesNonExemptEncryption: false
         NSFaceIDUsageDescription: Della uses Face ID only if you turn on the app lock in Settings.
         NSCalendarsFullAccessUsageDescription: Della shows your next meetings from calendars on this iPhone on the Today screen. Events stay on the phone.

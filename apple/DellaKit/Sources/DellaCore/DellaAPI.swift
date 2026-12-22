@@ -280,6 +280,20 @@ public actor DellaAPI {
         try await call("POST", "/v1/plans/\(date)/review", body: [String: String]())
     }
 
+    // MARK: Gate D — Google Calendar
+
+    public func googleCalendarAuthorizeURL() async throws -> AuthorizeURLDTO {
+        try await call("GET", "/v1/integrations/google_calendar/authorize")
+    }
+
+    public func disconnectGoogleCalendar() async throws {
+        let _: [String: Bool] = try await call("DELETE", "/v1/integrations/google_calendar")
+    }
+
+    public func syncGoogleCalendar() async throws {
+        let _: [String: Int] = try await call("POST", "/v1/integrations/google_calendar/sync", body: [String: String]())
+    }
+
     // MARK: Gate E — proactive suggestions
 
     public func suggestions() async throws -> SuggestionsDTO { try await call("GET", "/v1/suggestions") }
