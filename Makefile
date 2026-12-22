@@ -18,7 +18,7 @@ else
 SWIFT_TEST_FLAGS := -Xswiftc -F -Xswiftc $(CLT_FW) -Xlinker -F -Xlinker $(CLT_FW) -Xlinker -rpath -Xlinker $(CLT_FW) -Xlinker -rpath -Xlinker $(CLT_LIB)
 endif
 
-.PHONY: help setup up down logs migrate bootstrap pairing-code seed test test-backend test-swift lint typecheck demo ios-project ios-build ios-uitest backup-test demo-b1 demo-b2 ios-a11y mac-build clean
+.PHONY: help setup up down logs migrate bootstrap pairing-code seed test test-backend test-swift lint typecheck demo ios-project ios-build ios-uitest backup-test demo-b1 demo-b2 ios-a11y mac-build backup backup-drill clean
 
 help:
 	@grep -E '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -106,6 +106,12 @@ mac-build: ios-project ## build the macOS menu-bar companion (ad-hoc signed, run
 	cd apple && xcodebuild -project Della.xcodeproj -scheme DellaMac -destination 'platform=macOS' \
 	  -derivedDataPath $(DERIVED)-mac build -quiet
 	@echo "Open: $(DERIVED)-mac/Build/Products/Debug/DellaMac.app"
+
+backup: ## encrypted database backup to backups/ (passphrase file: ~/.della-backup-pass)
+	./scripts/backup_encrypted.sh backup
+
+backup-drill: ## decrypt the newest backup, restore to a scratch DB, compare row counts
+	./scripts/backup_encrypted.sh drill
 
 clean:
 	rm -rf backend/.pytest_cache backend/.mypy_cache backend/.ruff_cache apple/DellaKit/.build

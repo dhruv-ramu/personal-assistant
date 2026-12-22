@@ -119,3 +119,36 @@ def test_audit_tables_are_append_only(factory) -> None:
         audit.record(s, now=START, action="x", result_code="ok", owner_id=None, actor_kind="system")
     with pytest.raises(DBAPIError), transaction(factory) as s:
         s.execute(text("UPDATE audit_logs SET result_code = 'tampered'"))
+
+
+def test_gate_f_cost_alarm_levels(client, device, factory, settings, clock) -> None:
+    from decimal import Decimal
+
+    from sqlalchemy import select
+
+    from della.models import AIUsageLedger, User
+    from tests.conftest import MONITOR
+
+    h = {"X-Monitor-Token": MONITOR}
+    assert client.get("/health/worker", headers=h).json()["ai_cost"]["status"] == "ok"
+    with factory.begin() as s:
+        owner = s.scalar(select(User.id))
+        s.add(
+            AIUsageLedger(
+                owner_id=owner,
+                provider="anthropic",
+                model_id="m",
+                kind="chat",
+                state="settled",
+                usage_source="provider_final",
+                pricing_version="test",
+                reserved_usd=Decimal("15"),
+                actual_usd=Decimal("15"),
+                billing_month=clock.now().strftime("%Y-%m"),
+                billing_day=clock.now().date(),
+                created_at=clock.now(),
+                updated_at=clock.now(),
+            )
+        )
+    cost = client.get("/health/worker", headers=h).json()["ai_cost"]
+    assert cost["status"] == "warning" and cost["cap_usd"] == "18.00"
