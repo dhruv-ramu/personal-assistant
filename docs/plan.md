@@ -32,14 +32,21 @@ price), iPhone hardware checklist with the owner, APNs (paid program).
 Done: memories with provenance/corrections, hybrid search (FTS + RRF; embeddings not configured),
 chat grounding, read-sync feed + offline cache, widget, Share Extension, Siri/Shortcuts intents,
 Apple Calendar "Next up" and Contacts birthdays (on-device), macOS menu-bar companion.
-Open: embedding provider choice, Face ID app lock, device-key-bound pairing (B11), Mac folder
-indexing, contact identity merge queue.
+Also done (later the same day): Face ID app lock, device-key-bound refresh (B11), Mac folder
+indexing + clipboard capture, eval corpus (B8). Open: embedding provider choice, contact identity
+merge queue (contacts are on-device only so far).
 
-## Gate D — connectors (policy-gated)
+## Gate D — connectors (policy-gated) — Google Calendar built (ADR-0005)
+Google Calendar read-only is code complete and tested against a fake Google; owner creates an
+OAuth client to enable it (docs/google_calendar_setup.md). Drive, Gmail, Canvas, Slack wait on the
+gates in ADR-0005.
+
+Original order:
 Google Calendar (read-only, production OAuth) → Contacts/People → Drive `drive.file` →
 Canvas (after access approval) → Gmail (after restricted-scope review) → Slack (workspace approval).
 
-## Gate E — proactive chief of staff. Gate F — production operations (VPS, Caddy TLS, encrypted
-offsite backups, restore drills, cost alarms, distribution).
+## Gate E — proactive chief of staff: rule-based suggestions built (reasons, cooldowns, cap).
+## Gate F — production operations: encrypted backups + restore drill and AI cost alarm built;
+VPS, Caddy TLS in production, offsite copy and an external monitor need a server (owner).
 
 See `backlog.md` for the itemised list.

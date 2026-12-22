@@ -103,3 +103,12 @@ simulator UI tour and accessibility audit, signed device builds with widget + sh
 macOS companion launch. Bugs found and fixed: first settings save for a new owner conflicted;
 lost refresh responses signed devices out (grace window). Not verified: the owner's physical
 iPhone checklist, live transcription, APNs.
+
+## "Build everything else" session — 2026-12-22 (later)
+Added: device-bound refresh (Secure Enclave, CryptoKit↔Python verified), proactive suggestions,
+eval corpus (live 11/12 → corpus fix documented), Mac folder indexing + clipboard capture, Google
+Calendar connector (fake-Google tests), Face ID lock, encrypted backups + restore drill (ran: 9
+tables match), AI cost alarm. Migrations 0009-0011. Final: 231 backend tests, 47 Swift tests,
+simulator UI tour and accessibility audit pass (fixed a clipped chat title at the largest text
+size), signed iPhone build installed, Docker rebuilt with the new dependency. Live AI spend to date
+$0.115.

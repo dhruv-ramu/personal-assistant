@@ -127,14 +127,25 @@ struct ConversationListView: View {
         }
     }
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
     private func row(_ c: ConversationDTO) -> some View {
         VStack(alignment: .leading, spacing: Theme.Space.xs) {
-            HStack {
-                Text(c.title).font(.headline).lineLimit(1)
-                Spacer()
-                Text(DellaDates.relative(c.updatedAt)).font(.caption).foregroundStyle(.secondary)
+            // Side by side normally; stacked at accessibility text sizes so the title isn't squeezed.
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    Text(c.title).font(.headline).lineLimit(1).fixedSize()
+                    Spacer()
+                    Text(DellaDates.relative(c.updatedAt)).font(.caption).foregroundStyle(.secondary)
+                }
+                VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                    Text(c.title).font(.headline).fixedSize(horizontal: false, vertical: true)
+                    Text(DellaDates.relative(c.updatedAt)).font(.caption).foregroundStyle(.secondary)
+                }
             }
-            if let p = c.lastMessagePreview { Text(p).font(.subheadline).foregroundStyle(.secondary).lineLimit(2) }
+            if let p = c.lastMessagePreview {
+                Text(p).font(.subheadline).foregroundStyle(.secondary).lineLimit(dynamicTypeSize.isAccessibilitySize ? 4 : 2)
+            }
         }
         .padding(.vertical, Theme.Space.xs)
         .accessibilityElement(children: .combine)
