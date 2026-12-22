@@ -8,13 +8,28 @@ from fastapi import APIRouter, Query
 from sqlalchemy.orm import Session
 
 from della.api.deps import Auth, Ctx, IdemKey, IfMatch, actor_of, envelope, mutate, parse_if_match
-from della.api.schemas import CompleteIn, ReopenIn, TaskCreateIn, TaskPatchIn
+from della.api.schemas import CompleteIn, RecurrenceIn, ReopenIn, TaskCreateIn, TaskPatchIn
 from della.db import transaction
+from della.domain import recurrence as rec_mod
 from della.domain import tasks as svc
+from della.domain.dates import Due
 from della.reminders.policies import priority_from_input
 from della.reminders.service import ReminderConfig, reminder_summaries, reminder_summary
 
 router = APIRouter(prefix="/v1/tasks", tags=["tasks"])
+
+
+def _rec(r: RecurrenceIn | None, due: Due) -> rec_mod.Recurrence | None:
+    if r is None:
+        return None
+    first = svc.occurrence_date(due)
+    if first is None:
+        from della.core.errors import ValidationFailed
+
+        raise ValidationFailed("A repeating task needs a due date.", code="invalid_recurrence")
+    return rec_mod.validate(
+        r.freq, r.interval, r.weekdays, r.month_day_rule, r.count, r.until, first
+    )
 
 
 def _out(s: Session, t: Any, p: Any, now: Any, *, reminders: bool = True) -> dict[str, Any]:
@@ -29,6 +44,7 @@ def _out(s: Session, t: Any, p: Any, now: Any, *, reminders: bool = True) -> dic
 def create(body: TaskCreateIn, p: Auth, ctx: Ctx, idempotency_key: IdemKey = None) -> Any:
     due = body.due.to_due()
     priority = priority_from_input(body.priority)
+    recurrence = _rec(body.recurrence, due)
 
     def fn(s: Session) -> tuple[int, dict[str, Any]]:
         now = ctx.clock.now()
@@ -49,6 +65,7 @@ def create(body: TaskCreateIn, p: Auth, ctx: Ctx, idempotency_key: IdemKey = Non
             remind_at=body.remind_at,
             notifications_muted=body.notifications_muted,
             due_source_text=body.due_source_text,
+            recurrence=recurrence,
         )
         return 201, _out(s, t, p, now)
 
@@ -166,9 +183,14 @@ def patch(
         changes["due"] = body.due.to_due()
     if body.security_domain is not None:
         changes["domain"] = body.security_domain
+    recurrence_set = "recurrence" in body.model_fields_set
 
     def fn(s: Session) -> tuple[int, dict[str, Any]]:
         now = ctx.clock.now()
+        if recurrence_set:
+            current = svc.get_task(s, p.owner_id, p.scope, task_id)
+            due = changes.get("due") or svc.due_of(current)
+            changes["recurrence"] = _rec(body.recurrence, due)
         t = svc.update_task(
             s,
             actor=actor_of(p),

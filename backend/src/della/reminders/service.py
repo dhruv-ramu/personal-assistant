@@ -138,7 +138,7 @@ def read_prefs(session: Session, owner_id: uuid.UUID) -> NotificationPreferences
         evening_review_enabled=False,
         evening_review_time="20:30",
         schedule_revision=0,
-        version=0,
+        version=1,  # matches the row schedule_lock() creates, so the first If-Match succeeds
     )
 
 

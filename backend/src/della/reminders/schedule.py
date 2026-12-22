@@ -169,6 +169,7 @@ def build_schedule(
                 "thread_id": f"della.task.{task.id}",
             }
         )
+    check_ins = _check_ins(prefs, now, home_tz) if settings.notifications_local_enabled else []
     state = _device_state(session, device_id, owner_id, now)
     state.last_schedule_fetch_at = now
     state.last_fetched_revision = prefs.schedule_revision
@@ -182,6 +183,8 @@ def build_schedule(
         "horizon_days": horizon_days,
         "local_notifications_enabled": settings.notifications_local_enabled,
         "items": items if settings.notifications_local_enabled else [],
+        # Opt-in daily check-ins: finite, dated instances (next 7 days), never infinite repeats.
+        "check_ins": check_ins,
         "counts": {
             "pending_in_horizon": len(in_horizon),
             "pending_beyond_horizon": len(rows) - len(in_horizon),
@@ -195,6 +198,52 @@ def build_schedule(
             "stale_after_seconds": int(SCHEDULE_TTL.total_seconds()),
         },
     }
+
+
+CHECKIN_DAYS = 7
+
+
+def _check_ins(prefs: Any, now: datetime, home_tz: str) -> list[dict[str, Any]]:
+    from della.domain.dates import local_time_on, local_today
+    from della.reminders.planner import parse_hhmm
+
+    out: list[dict[str, Any]] = []
+    today = local_today(now, home_tz)
+    kinds = [
+        (
+            "morning_checkin",
+            prefs.morning_checkin_enabled,
+            prefs.morning_checkin_time,
+            "Plan your day",
+            "Pick what matters today from your Della tasks.",
+        ),
+        (
+            "evening_review",
+            prefs.evening_review_enabled,
+            prefs.evening_review_time,
+            "Evening review",
+            "Check off what you finished today.",
+        ),
+    ]
+    for k in range(CHECKIN_DAYS + 1):
+        day = today + timedelta(days=k)
+        for kind, enabled, hhmm, title, body in kinds:
+            if not enabled:
+                continue
+            fire = local_time_on(day, parse_hhmm(hhmm), home_tz)
+            if fire <= now:
+                continue
+            out.append(
+                {
+                    "request_id": f"della.checkin.{kind}.{day.isoformat()}",
+                    "kind": kind,
+                    "date": day.isoformat(),
+                    "fire_at": _iso(fire),
+                    "display_title": title,
+                    "display_body": body,
+                }
+            )
+    return sorted(out, key=lambda c: c["fire_at"])[: CHECKIN_DAYS * 2]
 
 
 def record_receipt(

@@ -15,6 +15,7 @@ from della.api.deps import Auth, Ctx, IdemKey, IfMatch, envelope, mutate, parse_
 from della.api.schemas import (
     ClientReceiptIn,
     NotificationSettingsPatchIn,
+    PlanIn,
     PolicyPatchIn,
     ReminderActionIn,
     ReminderPreviewIn,
@@ -25,7 +26,7 @@ from della.core.errors import Conflict, NotFound, ValidationFailed
 from della.db import transaction
 from della.domain.dates import zone
 from della.models import NotificationPreferences, ReminderInstance, ReminderPolicy, Task
-from della.reminders import briefing, schedule
+from della.reminders import briefing, plans, schedule
 from della.reminders.policies import (
     DEFAULTS,
     policy_json,
@@ -36,6 +37,7 @@ from della.reminders.policies import (
 from della.reminders.service import (
     Interaction,
     ReminderConfig,
+    bump_revision,
     interact,
     plan_for,
     read_policies,
@@ -302,12 +304,12 @@ def _prefs_json(prefs: NotificationPreferences, home_tz: str) -> dict[str, Any]:
         "morning_checkin": {
             "enabled": prefs.morning_checkin_enabled,
             "time": prefs.morning_checkin_time,
-            "available": False,  # check-in notifications are not implemented yet
+            "available": True,
         },
         "evening_review": {
             "enabled": prefs.evening_review_enabled,
             "time": prefs.evening_review_time,
-            "available": False,
+            "available": True,
         },
         "schedule_revision": prefs.schedule_revision,
         "version": prefs.version,
@@ -334,6 +336,13 @@ PLANNING_FIELDS = {
     "quiet_high_priority_action",
     "escalation_enabled",
 }
+# Check-in changes alter the device schedule (not task reminders): bump the revision only.
+CHECKIN_FIELDS = {
+    "morning_checkin_enabled",
+    "morning_checkin_time",
+    "evening_review_enabled",
+    "evening_review_time",
+}
 
 
 @router.patch("/settings/notifications")
@@ -349,10 +358,6 @@ def patch_settings(
     fields = body.model_fields_set
     if body.quiet_timezone:
         zone(body.quiet_timezone)
-    if body.morning_checkin_enabled or body.evening_review_enabled:
-        raise ValidationFailed(
-            "Check-in notifications are not available yet.", code="feature_not_available"
-        )
 
     def fn(s: Session) -> tuple[int, dict[str, Any]]:
         now = ctx.clock.now()
@@ -377,6 +382,8 @@ def patch_settings(
         prefs.version += 1
         prefs.updated_at = now
         n = 0
+        if fields & CHECKIN_FIELDS and not fields & PLANNING_FIELDS:
+            bump_revision(s, prefs, now, "checkins_changed")
         if fields & PLANNING_FIELDS:
             n = replan_owner(
                 s,
@@ -482,5 +489,85 @@ def today(p: Auth, ctx: Ctx, date_: date | None = Query(None, alias="date")) -> 
             home_tz=p.home_timezone,
             day=date_,
             settings=ctx.settings,
+        )
+    return envelope(out)
+
+
+# --------------------------------------------------------------------------- daily plan
+
+
+@router.get("/plans/{day}")
+def get_plan(day: date, p: Auth, ctx: Ctx) -> Any:
+    with transaction(ctx.factory) as s:
+        out = plans.get_plan(
+            s,
+            owner_id=p.owner_id,
+            scope=p.scope,
+            now=ctx.clock.now(),
+            home_tz=p.home_timezone,
+            day=day,
+        )
+    return envelope(out)
+
+
+@router.put("/plans/{day}")
+def put_plan(
+    day: date,
+    body: PlanIn,
+    p: Auth,
+    ctx: Ctx,
+    if_match: IfMatch = None,
+    idempotency_key: IdemKey = None,
+) -> Any:
+    version = parse_if_match(if_match) if if_match else None
+
+    def fn(s: Session) -> tuple[int, dict[str, Any]]:
+        now = ctx.clock.now()
+        out = plans.save_plan(
+            s,
+            owner_id=p.owner_id,
+            scope=p.scope,
+            now=now,
+            home_tz=p.home_timezone,
+            day=day,
+            task_ids=body.task_ids,
+            note=body.note,
+            expected_version=version,
+        )
+        audit.record(
+            s,
+            now=now,
+            action="plan.save",
+            result_code="ok",
+            owner_id=p.owner_id,
+            actor_kind="device",
+            actor_id=str(p.device_id),
+            object_kind="daily_plan",
+            object_id=day.isoformat(),
+            metadata={"tasks": len(body.task_ids)},
+        )
+        return 200, out
+
+    return mutate(
+        ctx,
+        p,
+        scope=f"plan:{day}",
+        key=idempotency_key,
+        required=False,
+        payload={"v": version, **body.model_dump(mode="json")},
+        fn=fn,
+    )
+
+
+@router.post("/plans/{day}/review")
+def review_plan(day: date, p: Auth, ctx: Ctx) -> Any:
+    with transaction(ctx.factory) as s:
+        out = plans.mark_reviewed(
+            s,
+            owner_id=p.owner_id,
+            scope=p.scope,
+            now=ctx.clock.now(),
+            home_tz=p.home_timezone,
+            day=day,
         )
     return envelope(out)

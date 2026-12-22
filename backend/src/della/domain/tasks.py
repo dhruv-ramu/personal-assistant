@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from della.audit import log as audit
 from della.core.errors import Conflict, NotFound, ValidationFailed
+from della.domain import recurrence as rec_mod
 from della.domain.dates import NO_DUE, Due, is_overdue, local_time_on, local_today, zone
 from della.domain.domains import DomainScope
 from della.models import Task, TaskEvent
@@ -86,11 +87,42 @@ def serialize(task: Task, scope: DomainScope, now: datetime, home_tz: str) -> di
         "remind_at": task.remind_at.isoformat().replace("+00:00", "Z") if task.remind_at else None,
         "notifications_muted": task.notifications_muted,
         "due_source_text": task.due_source_text,
+        "recurrence": _recurrence_json(task),
+        "series_id": str(task.series_id) if task.series_id else None,
+        "occurrence_index": task.occurrence_index,
         "source": {"kind": task.source_kind, "ref": task.source_ref},
         "completed_at": task.completed_at.isoformat() if task.completed_at else None,
         "created_at": task.created_at.isoformat(),
         "updated_at": task.updated_at.isoformat(),
     }
+
+
+def _recurrence_json(task: Task) -> dict[str, Any] | None:
+    if not task.recurrence:
+        return None
+    r = rec_mod.Recurrence.from_json(task.recurrence)
+    return {**r.to_json(), "description": rec_mod.describe(r)}
+
+
+def occurrence_date(due: Due) -> date | None:
+    """The local calendar date of a deadline (series identity for recurring tasks)."""
+    if due.kind == "date":
+        return due.on
+    if due.kind == "datetime" and due.at is not None and due.timezone:
+        return local_today(due.at, due.timezone)
+    return None
+
+
+def _set_recurrence(task: Task, rec: rec_mod.Recurrence | None, due: Due) -> None:
+    if rec is None:
+        task.recurrence = None
+        return
+    if due.kind == "none":
+        raise ValidationFailed("A repeating task needs a due date.", code="invalid_recurrence")
+    task.recurrence = rec.to_json()
+    if task.series_id is None:
+        task.series_id, task.occurrence_index = task.id, 0
+        task.occurrence_on = occurrence_date(due)
 
 
 def _event(
@@ -137,6 +169,7 @@ def create_task(
     remind_at: datetime | None = None,
     notifications_muted: bool = False,
     due_source_text: str | None = None,
+    recurrence: rec_mod.Recurrence | None = None,
 ) -> Task:
     title = title.strip()
     if not title:
@@ -164,6 +197,7 @@ def create_task(
         due_source_text=(due_source_text or None) and due_source_text[:500],
     )
     _apply_due(task, due)
+    _set_recurrence(task, recurrence, due)
     session.add(task)
     session.flush()
     _event(session, task, actor, now, "created", None, {"due": due_json(due), "priority": priority})
@@ -270,6 +304,8 @@ def update_task(
         diff["domain"] = changes["domain"]
     if "reminder_policy" in changes or "remind_at" in changes:
         _check_reminder_fields(changes.get("reminder_policy"), changes.get("remind_at"), now)
+    if "recurrence" in changes:
+        diff["recurrence"] = True
     for f in ("reminder_policy", "remind_at", "notifications_muted", "due_source_text"):
         if f in changes:
             diff[f] = True
@@ -285,6 +321,10 @@ def update_task(
         new_due: Due = changes["due"]
         diff["due"] = [due_json(due_of(task)), due_json(new_due)]
         _apply_due(task, new_due)
+    if "recurrence" in changes:
+        _set_recurrence(task, changes["recurrence"], due_of(task))
+    elif task.recurrence and task.due_kind == "none":
+        raise ValidationFailed("A repeating task needs a due date.", code="invalid_recurrence")
     task.version += 1
     task.updated_at = now
     _event(session, task, actor, now, "updated", before, diff)
@@ -340,6 +380,7 @@ def complete_task(
     cancelled = reconcile_task(
         session, task, home_tz=actor.home_timezone, now=now, cfg=reminders, reason="task_completed"
     ).superseded
+    nxt = _spawn_next_occurrence(session, task, actor=actor, scope=scope, now=now, cfg=reminders)
     audit.record(
         session,
         now=now,
@@ -350,9 +391,73 @@ def complete_task(
         actor_id=actor.id,
         object_kind="task",
         object_id=task.id,
-        metadata={"reminders_cancelled": cancelled},
+        metadata={
+            "reminders_cancelled": cancelled,
+            "next_occurrence": str(nxt.id) if nxt else None,
+        },
     )
     return task
+
+
+def _spawn_next_occurrence(
+    session: Session,
+    task: Task,
+    *,
+    actor: Actor,
+    scope: DomainScope,
+    now: datetime,
+    cfg: ReminderConfig,
+) -> Task | None:
+    """Completing one occurrence creates only the next one (never completes future ones).
+    Idempotent: the (series_id, occurrence_on) unique index plus this lookup mean a completion
+    that is retried, or completed again after a reopen, never creates a duplicate."""
+    if not task.recurrence or task.series_id is None:
+        return None
+    rec = rec_mod.Recurrence.from_json(task.recurrence)
+    due = due_of(task)
+    current = task.occurrence_on or occurrence_date(due)
+    if current is None:
+        return None
+    nxt_on = rec_mod.next_occurrence(rec, current, task.occurrence_index or 0, rec.start or current)
+    if nxt_on is None:
+        return None
+    existing = session.scalar(
+        select(Task).where(Task.series_id == task.series_id, Task.occurrence_on == nxt_on)
+    )
+    if existing is not None:
+        return existing
+    if due.kind == "date":
+        nxt_due = Due("date", on=nxt_on, timezone=due.timezone)
+    else:
+        assert due.at is not None and due.timezone
+        wall = due.at.astimezone(zone(due.timezone)).time()
+        # DST: a wall time that doesn't exist that day shifts forward (never rejected mid-series).
+        nxt_due = Due(
+            "datetime", at=local_time_on(nxt_on, wall, due.timezone), timezone=due.timezone
+        )
+    domain = scope.slug_for(task.domain_id) or "personal"
+    child = create_task(
+        session,
+        actor=actor,
+        scope=scope,
+        now=now,
+        title=task.title,
+        detail=task.detail,
+        priority=task.priority,
+        due=nxt_due,
+        domain=domain,
+        source_kind="recurrence",
+        source_ref=str(task.id),
+        reminders=cfg,
+        reminder_policy=task.reminder_policy,
+        notifications_muted=task.notifications_muted,
+    )
+    child.recurrence = task.recurrence
+    child.series_id = task.series_id
+    child.occurrence_index = (task.occurrence_index or 0) + 1
+    child.occurrence_on = nxt_on
+    session.flush()
+    return child
 
 
 def reopen_task(

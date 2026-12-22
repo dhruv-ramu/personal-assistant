@@ -564,7 +564,19 @@ class Task(Base):
         Boolean, default=False, server_default=text("false")
     )
     due_source_text: Mapped[str | None] = mapped_column(String(500))
+    # Gate B3: recurrence subset. Only the next occurrence is materialized (on completion).
+    recurrence: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    series_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    occurrence_index: Mapped[int | None] = mapped_column(Integer)
+    occurrence_on: Mapped[date | None] = mapped_column(Date)
     __table_args__ = (
+        Index(
+            "tasks_series_occurrence_uq",
+            "series_id",
+            "occurrence_on",
+            unique=True,
+            postgresql_where=text("series_id IS NOT NULL"),
+        ),
         CheckConstraint("char_length(title) BETWEEN 1 AND 1000", name="tasks_title_len"),
         CheckConstraint("priority BETWEEN 0 AND 4", name="tasks_priority_range"),
         CheckConstraint(
@@ -758,6 +770,21 @@ class NotificationPreferences(Base):
             "quiet_high_priority_action IN ('defer','allow')", name="notif_prefs_quiet_high"
         ),
     )
+
+
+class DailyPlan(Base):
+    """Owner-confirmed shortlist of existing tasks for one local day. Nothing is auto-planned."""
+
+    __tablename__ = "daily_plans"
+    id: Mapped[uuid.UUID] = _id()
+    owner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    plan_date: Mapped[date] = mapped_column(Date)
+    task_ids: Mapped[list[str]] = mapped_column(JSONB, default=list)
+    note: Mapped[str | None] = mapped_column(String(500))
+    confirmed_at: Mapped[datetime] = _ts()
+    reviewed_at: Mapped[datetime | None] = _ts(nullable=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    __table_args__ = (UniqueConstraint("owner_id", "plan_date"),)
 
 
 class ScheduleRevision(Base):

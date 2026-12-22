@@ -607,12 +607,12 @@ def test_settings_change_replans_and_version_conflicts(client, device) -> None:
         headers={**device.headers, "If-Match": str(s0["version"])},
     )
     assert stale.status_code == 409
-    na = client.patch(
+    on = client.patch(
         "/v1/settings/notifications",
         json={"morning_checkin_enabled": True},
         headers={**device.headers, "If-Match": str(s0["version"] + 1)},
     )
-    assert na.status_code == 422 and na.json()["error"]["code"] == "feature_not_available"
+    assert on.status_code == 200 and on.json()["data"]["morning_checkin"]["enabled"] is True
 
 
 def test_policy_edit_replans_only_its_tasks(client, device) -> None:

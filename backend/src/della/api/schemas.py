@@ -51,6 +51,15 @@ class DueIn(_In):
         return make_datetime_due(self.at, self.timezone)
 
 
+class RecurrenceIn(_In):
+    freq: Literal["daily", "weekly", "monthly"]
+    interval: int = Field(default=1, ge=1, le=12)
+    weekdays: list[int] = Field(default_factory=list, max_length=7)
+    month_day_rule: Literal["last_day", "skip"] = "last_day"
+    count: int | None = Field(default=None, ge=1, le=1000)
+    until: date | None = None
+
+
 PriorityIn = int | Literal["someday", "low", "normal", "high", "critical_user_label"]
 
 
@@ -72,6 +81,7 @@ class TaskCreateIn(_In):
     remind_at: datetime | None = None
     notifications_muted: bool = False
     due_source_text: str | None = Field(default=None, max_length=500)
+    recurrence: RecurrenceIn | None = None
 
 
 class TaskPatchIn(_In):
@@ -88,6 +98,12 @@ class TaskPatchIn(_In):
     remind_at: datetime | None = None
     notifications_muted: bool | None = None
     due_source_text: str | None = Field(default=None, max_length=500)
+    recurrence: RecurrenceIn | None = None  # send null to stop repeating
+
+
+class PlanIn(_In):
+    task_ids: list[uuid.UUID] = Field(max_length=10)
+    note: str | None = Field(default=None, max_length=500)
 
 
 class ReminderActionIn(_In):
