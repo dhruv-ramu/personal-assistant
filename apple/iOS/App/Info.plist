@@ -41,6 +41,8 @@
 	<string>Della uses the camera only when you tap Take Photo to attach a picture to a message.</string>
 	<key>NSContactsUsageDescription</key>
 	<string>Della shows upcoming birthdays from contacts you share with it. Contacts stay on this phone.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Della uses Face ID only if you turn on the app lock in Settings.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Della records voice notes only while you hold the record screen open. Recordings are sent to your own Della server.</string>
 	<key>UIBackgroundModes</key>

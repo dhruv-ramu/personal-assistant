@@ -34,6 +34,7 @@ targets:
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         ITSAppUsesNonExemptEncryption: false
+        NSFaceIDUsageDescription: Della uses Face ID only if you turn on the app lock in Settings.
         NSCalendarsFullAccessUsageDescription: Della shows your next meetings from calendars on this iPhone on the Today screen. Events stay on the phone.
         NSContactsUsageDescription: Della shows upcoming birthdays from contacts you share with it. Contacts stay on this phone.
         NSCameraUsageDescription: Della uses the camera only when you tap Take Photo to attach a picture to a message.

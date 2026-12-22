@@ -96,6 +96,13 @@ struct SettingsView: View {
                 } header: { Text("AI status") } footer: {
                     Text(model.usage?.note ?? "AI keys live only on your server; this app never sees them.")
                 }
+                Section {
+                    Toggle("Require \(app.lock.biometryName)", isOn: Binding(
+                        get: { app.lock.enabled }, set: { v in Task { await app.lock.setEnabled(v) } }))
+                        .disabled(!app.lock.available || app.isDemo)
+                } header: { Text("App lock") } footer: {
+                    Text("Locks Della after a minute in the background. Reminder notifications still arrive; open Della to see details.")
+                }
                 Section("Privacy") {
                     NavigationLink("Device sessions") { sessions }
                     Button("Sign out", role: .destructive) { Task { await app.signOut(); dismiss() } }

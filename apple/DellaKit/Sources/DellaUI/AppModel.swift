@@ -20,6 +20,7 @@ public final class AppModel {
     let transport: HTTPTransport
     public let outbox: MessageOutbox?
     public let reminders: ReminderCenter
+    public let lock = AppLock()
 
     public init(store: CredentialStore, transport: HTTPTransport = URLSessionTransport(),
                 defaultServerURL: URL, outbox: MessageOutbox?,

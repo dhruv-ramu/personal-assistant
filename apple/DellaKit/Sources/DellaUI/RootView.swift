@@ -14,6 +14,7 @@ public struct RootView: View {
                 PairingView()
             case .paired:
                 MainTabs()
+                    .overlay { if app.lock.locked { LockScreen(lock: app.lock) } }
             }
         }
         .task { if app.phase == .launching { await app.bootstrap() } }

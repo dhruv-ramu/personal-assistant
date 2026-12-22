@@ -48,8 +48,8 @@ struct DellaApp: App {
                 .environment(app)
                 .onChange(of: scenePhase) { _, phase in
                     // Foreground return: re-check permission and reconcile the local schedule.
-                    if phase == .active { Task { await app.becameActive() } }
-                    if phase == .background { DellaApp.scheduleRefresh() }
+                    if phase == .active { app.lock.willBecomeActive(); Task { await app.becameActive() } }
+                    if phase == .background { app.lock.didEnterBackground(); DellaApp.scheduleRefresh() }
                 }
         }
         // Opportunistic only: iOS decides if and when this runs. Never used for alert timing;
