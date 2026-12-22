@@ -7,13 +7,19 @@ final class MemoryModel {
     var query = ""
     var results: MemorySearchDTO?
     var searching = false
+    var offline = false
     var error: DellaError?
 
     func load(_ app: AppModel) async {
         guard let api = app.api else { return }
         if items.value == nil { items = .loading }
-        do { items = .loaded(try await api.memories()); app.markOnline() } catch let e as DellaError {
-            app.report(e); if items.value == nil || e != .offline { items = .failed(e) }
+        do { items = .loaded(try await api.memories()); offline = false; app.markOnline() } catch let e as DellaError {
+            app.report(e)
+            if e == .offline {
+                let cached = await app.reminders.cache.memories().filter(\.isCurrent)
+                if !cached.isEmpty { items = .loaded(cached); offline = true; return }
+            }
+            if items.value == nil || e != .offline { items = .failed(e) }
         } catch { items = .failed(.decoding) }
     }
 
@@ -65,6 +71,10 @@ struct MemoryView: View {
                        systemImage: "brain", actionTitle: "Add a memory") { adding = true }
         case .loaded(let ms):
             List {
+                if model.offline {
+                    Label("Offline · showing memories synced \(app.reminders.cacheSyncedLabel). Search needs a connection.",
+                          systemImage: "wifi.slash").font(.footnote).foregroundStyle(Theme.warning)
+                }
                 ForEach(groups(ms), id: \.0) { g in
                     Section(g.0) { ForEach(g.1) { m in NavigationLink(value: m) { MemoryRow(memory: m) } } }
                 }

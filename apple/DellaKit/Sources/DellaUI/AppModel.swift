@@ -26,6 +26,7 @@ public final class AppModel {
                 notificationCenter: NotificationCenterClient = SystemNotificationCenter(),
                 actionQueue: ReminderActionQueue = ReminderActionQueue(directory: nil),
                 syncStore: SyncStateStore = UserDefaultsSyncStateStore(),
+                cache: SyncStore = SyncStore(directory: nil),
                 isDemo: Bool = false) {
         self.store = store
         self.transport = transport
@@ -33,7 +34,7 @@ public final class AppModel {
         self.outbox = outbox
         self.isDemo = isDemo
         self.session = SessionManager(store: store)
-        self.reminders = ReminderCenter(center: notificationCenter, queue: actionQueue, store: syncStore)
+        self.reminders = ReminderCenter(center: notificationCenter, queue: actionQueue, store: syncStore, cache: cache)
     }
 
     private func attachReminders() {
@@ -77,6 +78,8 @@ public final class AppModel {
         if e == .offline { isOffline = true }
         if e.requiresRepairing {
             try? store.clear()
+            let cache = reminders.cache
+            Task { await cache.clear() }  // cached data is erased when this device loses access
             api = nil
             me = nil
             phase = .revoked
@@ -108,6 +111,7 @@ public final class AppModel {
 
     public func signOut() async {
         if let api { try? await api.logout() }
+        await reminders.cache.clear()
         try? await session.signOutLocally()
         api = nil
         me = nil

@@ -293,3 +293,44 @@ private actor FakeActionAPI: ReminderActionAPI {
         #expect(weekly.contains("\"freq\":\"weekly\"") && weekly.contains("\"month_day_rule\":\"last_day\"") && !weekly.contains("description"))
     }
 }
+
+private actor FakeSyncAPI: SyncAPI {
+    var pages: [String]
+    var cursors: [String?] = []
+    init(_ pages: [String]) { self.pages = pages }
+    func syncChanges(after: String?) async throws -> SyncPageDTO {
+        cursors.append(after)
+        let d = JSONDecoder(); d.keyDecodingStrategy = .convertFromSnakeCase
+        let body = pages.removeFirst()
+        return try d.decode(SyncPageDTO.self, from: Data(body.utf8))
+    }
+}
+
+@Suite struct SyncStoreTests {
+    static let task = #"{"id":"t1","title":"Offline task","detail":null,"state":"planned","priority":3,"priority_label":"high","domain":"personal","due":{"kind":"date","at":null,"on":"2027-01-08","timezone":"America/Los_Angeles","floating":false},"is_overdue":false,"version":2,"reminder_policy":null,"remind_at":null,"notifications_muted":false,"due_source_text":null,"recurrence":null,"series_id":null,"occurrence_index":null,"source":{"kind":"direct_user","ref":null},"completed_at":null,"created_at":"2027-01-05T17:00:00Z","updated_at":"2027-01-05T17:00:00Z","reminder_summary":{"policy":null,"muted":false,"upcoming_count":0,"next_fire_at":null,"remind_at":null}}"#
+
+    @Test func pagesApplyTombstonesRemoveAndCachePersists() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let api = FakeSyncAPI([
+            #"{"items":[{"type":"task","id":"t1","seq":1,"deleted":false,"object":\#(Self.task)},{"type":"memory","id":"m1","seq":2,"deleted":false,"object":{"id":"m1","kind":"spatial","subject":"keys","predicate":"p","object":"bowl","note":null,"domain":"personal","confidence":"user_confirmed","source":{"message_id":null,"conversation_id":null,"artifact_id":null},"recorded_at":null,"last_confirmed_at":null,"valid_to":null,"superseded_by":null,"is_current":true}}],"next_cursor":"c1","has_more":true}"#,
+            #"{"items":[{"type":"memory","id":"m1","seq":3,"deleted":true,"object":null}],"next_cursor":"c2","has_more":false}"#,
+        ])
+        let store = SyncStore(directory: dir)
+        let n = try await store.pull(api)
+        #expect(n == 3)
+        #expect(await api.cursors == [nil, "c1"])
+        let tasks = await store.tasks()
+        #expect(tasks.map(\.title) == ["Offline task"] && tasks.first?.priorityLabel == "high")
+        #expect(tasks.first?.due.on == "2027-01-08" && tasks.first?.due.at == nil)
+        #expect(await store.memories().isEmpty)  // tombstoned
+        // Relaunch: the cache and cursor come back from disk.
+        let reloaded = SyncStore(directory: dir)
+        #expect(await reloaded.tasks().map(\.id) == ["t1"])
+        let api2 = FakeSyncAPI([#"{"items":[],"next_cursor":"c2","has_more":false}"#])
+        _ = try await reloaded.pull(api2)
+        #expect(await api2.cursors == ["c2"])
+        await reloaded.clear()
+        #expect(await SyncStore(directory: dir).tasks().isEmpty)
+    }
+}

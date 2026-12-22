@@ -78,6 +78,9 @@ struct DellaApp: App {
             UserDefaults.standard.removeObject(forKey: "della.notif.rev")
             UserDefaults.standard.removeObject(forKey: "della.notif.lastSync")
             UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
+            if let dir = try? FileMessageOutbox.defaultDirectory() {
+                try? FileManager.default.removeItem(at: dir.appendingPathComponent("sync-cache.json"))
+            }
         }
         #endif
         // Default server comes from the build setting DELLA_DEFAULT_SERVER_URL (Info.plist), never a secret.
@@ -86,6 +89,6 @@ struct DellaApp: App {
         let dir = try? FileMessageOutbox.defaultDirectory()
         let outbox: MessageOutbox? = dir.map { FileMessageOutbox(directory: $0) }
         return AppModel(store: KeychainCredentialStore(), defaultServerURL: server, outbox: outbox,
-                        actionQueue: ReminderActionQueue(directory: dir))
+                        actionQueue: ReminderActionQueue(directory: dir), cache: SyncStore(directory: dir))
     }
 }

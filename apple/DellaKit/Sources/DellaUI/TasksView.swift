@@ -20,11 +20,41 @@ final class TasksViewModel {
         if state.value == nil { state = .loading }
         do {
             state = .loaded(try await api.tasks(view: filter.view))
+            showingCache = false
             app.markOnline()
         } catch let e as DellaError {
             app.report(e)
+            if e == .offline, await loadCached(app) { return }
             if state.value == nil || e != .offline { state = .failed(e) }
         } catch { state = .failed(.decoding) }
+    }
+
+    var showingCache = false
+
+    /// Offline: show the last synced tasks, filtered on the phone, clearly labelled.
+    private func loadCached(_ app: AppModel) async -> Bool {
+        let all = await app.reminders.cache.tasks()
+        guard !all.isEmpty else { return false }
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = app.homeTimeZone
+        let todayKey = homeDateString(app.homeTimeZone)
+        func dayKey(_ t: TaskDTO) -> String? {
+            switch t.due.kind {
+            case .date: return t.due.on
+            case .datetime: return t.due.at.flatMap(DellaDates.parseInstant).map { homeDateString(app.homeTimeZone, $0) }
+            case .none: return nil
+            }
+        }
+        let open = all.filter(\.isOpen)
+        let picked: [TaskDTO] = switch filter {
+        case .all: open
+        case .today: open.filter { (dayKey($0) ?? "9999") <= todayKey }
+        case .upcoming: open.filter { (dayKey($0) ?? "") > todayKey }
+        case .waiting: open.filter(\.isWaiting)
+        }
+        state = .loaded(picked.sorted { (dayKey($0) ?? "~", $0.title) < (dayKey($1) ?? "~", $1.title) })
+        showingCache = true
+        return true
     }
 
     func visible(_ tasks: [TaskDTO]) -> [TaskDTO] {
@@ -66,6 +96,11 @@ struct TasksView: View {
                 }
                 .pickerStyle(.segmented)
                 .padding([.horizontal, .top])
+                if model.showingCache {
+                    Label("Offline · showing tasks synced \(app.reminders.cacheSyncedLabel)", systemImage: "wifi.slash")
+                        .font(.footnote).foregroundStyle(Theme.warning).padding(.top, Theme.Space.s)
+                        .accessibilityIdentifier("tasks.offline")
+                }
                 if app.reminders.hasPendingSync {
                     Label("\(app.reminders.pendingActions.count) change(s) pending sync", systemImage: "arrow.triangle.2.circlepath")
                         .font(.footnote).foregroundStyle(Theme.warning).padding(.top, Theme.Space.s)

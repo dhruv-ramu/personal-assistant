@@ -4,6 +4,7 @@ import SwiftUI
 @MainActor @Observable
 final class TodayViewModel {
     var briefing: LoadState<BriefingDTO> = .idle
+    var cachedTasks: [TaskDTO]?
     var laterFeature: LaterFeature?
     var loadedAt: Date?
 
@@ -12,12 +13,17 @@ final class TodayViewModel {
         if briefing.value == nil { briefing = .loading }
         do {
             briefing = .loaded(try await api.briefing())
+            cachedTasks = nil
             loadedAt = .now
             app.markOnline()
         } catch let e as DellaError {
             app.report(e)
             // Offline: keep showing the last briefing, clearly labelled as cached.
             if briefing.value == nil || e != .offline { briefing = .failed(e) }
+            if e == .offline, briefing.value == nil {
+                let cached = await app.reminders.cache.tasks().filter(\.isOpen)
+                cachedTasks = cached.isEmpty ? nil : cached
+            }
         } catch {
             briefing = .failed(.decoding)
         }
@@ -93,6 +99,8 @@ struct TodayView: View {
         switch model.briefing {
         case .idle, .loading:
             LoadingSkeleton(rows: 4).card()
+        case .failed(.offline) where model.cachedTasks != nil:
+            OfflineTodayCard(tasks: model.cachedTasks ?? [], syncedLabel: app.reminders.cacheSyncedLabel)
         case .failed(let e):
             ErrorBanner(e.userMessage) { Task { await model.load(app) } }
         case .loaded(let b):
@@ -196,6 +204,30 @@ struct AttentionRow: View {
         }
         let when = item.reminder.map { DellaDates.reminderLabel($0.fireAt, in: homeTimeZone) } ?? ""
         return "\(item.label ?? "Not acknowledged") · reminder \(when)"
+    }
+}
+
+/// Offline Today: last synced open tasks only. Overdue flags are as of that sync.
+struct OfflineTodayCard: View {
+    @Environment(AppModel.self) private var app
+    let tasks: [TaskDTO]
+    let syncedLabel: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.m) {
+            Label("Offline · showing tasks synced \(syncedLabel). Reminders already on this iPhone still fire.",
+                  systemImage: "wifi.slash")
+                .font(.footnote).foregroundStyle(Theme.warning)
+                .accessibilityIdentifier("today.offline")
+            let overdue = tasks.filter(\.isOverdue)
+            if !overdue.isEmpty {
+                SectionHeader(title: "Overdue at last sync (\(overdue.count))")
+                ForEach(overdue) { PriorityTaskCard(task: $0, homeTimeZone: app.homeTimeZone) }
+            }
+            SectionHeader(title: "Open tasks (\(tasks.count))")
+            ForEach(tasks.filter { !$0.isOverdue }.prefix(10)) { PriorityTaskCard(task: $0, homeTimeZone: app.homeTimeZone) }
+        }
+        .card()
     }
 }
 

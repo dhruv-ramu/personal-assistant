@@ -275,6 +275,14 @@ public actor DellaAPI {
         try await call("POST", "/v1/plans/\(date)/review", body: [String: String]())
     }
 
+    // MARK: Gate C — read sync
+
+    public func syncChanges(after: String?) async throws -> SyncPageDTO {
+        var q = [URLQueryItem(name: "limit", value: "200")]
+        if let after { q.append(URLQueryItem(name: "after", value: after)) }
+        return try await call("GET", "/v1/sync/changes", query: q)
+    }
+
     // MARK: Gate C — memories
 
     public func memories(includeHistory: Bool = false) async throws -> [MemoryDTO] {
@@ -438,4 +446,4 @@ public enum AnyCodableValue: Decodable, Sendable {
     }
 }
 
-extension DellaAPI: ScheduleAPI, ReminderActionAPI {}
+extension DellaAPI: ScheduleAPI, ReminderActionAPI, SyncAPI {}

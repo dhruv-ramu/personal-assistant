@@ -23,17 +23,27 @@ public final class ReminderCenter {
     /// Post-confirmation wording for chat proposals, keyed by message id. Only says reminders are
     /// on this iPhone when iOS accepted them and the server recorded the receipt.
     public private(set) var proposalOutcomes: [String: String] = [:]
+    /// When the offline cache last pulled the server change feed successfully.
+    public private(set) var cacheSyncedAt: Date?
+
+    public var cacheSyncedLabel: String {
+        cacheSyncedAt.map { $0.formatted(.relative(presentation: .named)) } ?? "earlier"
+    }
+
+    func loadCacheState() async { cacheSyncedAt = await cache.lastSync }
 
     let center: NotificationCenterClient
     let queue: ReminderActionQueue
     let store: SyncStateStore
+    /// Offline read cache fed by the server change feed (Gate C).
+    public let cache: SyncStore
     private var coordinator: LocalNotificationCoordinator?
     private var api: DellaAPI?
     private let clock: @Sendable () -> Date
 
     public init(center: NotificationCenterClient, queue: ReminderActionQueue, store: SyncStateStore,
-                clock: @escaping @Sendable () -> Date = { Date() }) {
-        self.center = center; self.queue = queue; self.store = store; self.clock = clock
+                cache: SyncStore = SyncStore(directory: nil), clock: @escaping @Sendable () -> Date = { Date() }) {
+        self.center = center; self.queue = queue; self.store = store; self.cache = cache; self.clock = clock
     }
 
     func attach(api: DellaAPI?, homeTimeZone: @escaping @Sendable () -> String) {
@@ -64,6 +74,7 @@ public final class ReminderCenter {
     // MARK: lifecycle
 
     public func start() async {
+        await loadCacheState()
         await center.registerCategories()
         await refreshPermission()
         await sync(reason: "launch")
@@ -96,6 +107,7 @@ public final class ReminderCenter {
         lastReport = report
         permission = report.permission
         status = try? await api.notificationStatus()
+        if (try? await cache.pull(api, now: clock())) != nil { cacheSyncedAt = clock() }
         changeToken += 1
     }
 
