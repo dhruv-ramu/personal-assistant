@@ -61,6 +61,17 @@ public actor SyncStore {
     /// Pull every page after the stored cursor. Returns the number of changes applied.
     @discardableResult
     public func pull(_ api: SyncAPI, now: Date = Date()) async throws -> Int {
+        do {
+            return try await pullPages(api, now: now)
+        } catch DellaError.validation where snap.cursor != nil {
+            // The server rejected our cursor (e.g. it belongs to this Mac's previous pairing).
+            // Cursors are opaque: start over from a full snapshot instead of failing forever.
+            snap = Snapshot()
+            return try await pullPages(api, now: now)
+        }
+    }
+
+    private func pullPages(_ api: SyncAPI, now: Date) async throws -> Int {
         var applied = 0
         for _ in 0..<50 {  // bounded: at most 50 pages per pull
             let page = try await api.syncChanges(after: snap.cursor)

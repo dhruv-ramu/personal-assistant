@@ -55,6 +55,19 @@ struct SettingsView: View {
                     LabeledContent(DeviceInfo.name, value: app.phase == .paired ? "Paired" : "Unpaired")
                     LabeledContent("Server", value: app.isDemo ? "Demo (none)" : app.serverURL.host() ?? "")
                 }
+                if let me = app.me, !app.isDemo {
+                    Section {
+                        LabeledContent("Home time zone", value: me.homeTimezone.replacingOccurrences(of: "_", with: " "))
+                        Toggle("Follow my location", isOn: Binding(
+                            get: { me.timezoneFollowsDevice ?? true },
+                            set: { v in Task { await app.setFollowsDevice(v) } }))
+                            .accessibilityIdentifier("settings.tzFollow")
+                    } header: { Text("Time zone") } footer: {
+                        Text((me.timezoneFollowsDevice ?? true)
+                             ? "Della uses the time zone your iPhone or Mac is in, so date-only deadlines, quiet hours and your morning brief stay local when you travel. Timed deadlines keep their own zones."
+                             : "Della keeps \(me.homeTimezone.replacingOccurrences(of: "_", with: " ")) as home even when you travel.")
+                    }
+                }
                 Section {
                     NavigationLink {
                         NotificationSettingsView()

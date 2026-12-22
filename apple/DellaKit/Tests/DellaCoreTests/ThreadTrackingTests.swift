@@ -57,3 +57,32 @@ struct ThreadTrackingTests {
         #expect(restored == t && restored.unread == 1)
     }
 }
+
+struct TimeZoneReportTests {
+    @Test func reportsOnlyWhenThisDevicesZoneChanges() {
+        #expect(TimeZoneReport.shouldReport(current: "Asia/Kolkata", lastReported: nil))
+        #expect(!TimeZoneReport.shouldReport(current: "Asia/Kolkata", lastReported: "Asia/Kolkata"))
+        #expect(TimeZoneReport.shouldReport(current: "Europe/London", lastReported: "Asia/Kolkata"))
+    }
+}
+
+struct SyncCursorRecoveryTests {
+    final class FakeSync: SyncAPI, @unchecked Sendable {
+        var calls: [String?] = []
+        func syncChanges(after: String?) async throws -> SyncPageDTO {
+            calls.append(after)
+            if after == "stale" { throw DellaError.validation("Sync cursor belongs to another device.") }
+            return SyncPageDTO(items: [], nextCursor: "fresh", hasMore: false)
+        }
+    }
+
+    @Test func rejectedCursorStartsOverOnce() async throws {
+        let store = SyncStore(directory: nil)
+        await store.apply(SyncPageDTO(items: [], nextCursor: "stale", hasMore: false))
+        let api = FakeSync()
+        try await store.pull(api)
+        #expect(api.calls == ["stale", nil])
+        try await store.pull(api)
+        #expect(api.calls.last == "fresh")
+    }
+}

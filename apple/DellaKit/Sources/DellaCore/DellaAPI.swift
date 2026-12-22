@@ -42,6 +42,12 @@ public actor DellaAPI {
 
     public func me() async throws -> MeDTO { try await call("GET", "/v1/me") }
 
+    /// Report this device's zone; with "follow device" on, the home zone follows it.
+    public func setTimezone(_ req: TimezoneRequest) async throws -> TimezoneResultDTO {
+        try await call("PATCH", "/v1/me/timezone", body: req,
+                       headers: ["Idempotency-Key": "tz:\(req.timezone):\(req.followDevice.map(String.init) ?? "-"):\(UUID().uuidString)"])
+    }
+
     public func tasks(view: String) async throws -> [TaskDTO] {
         try await call("GET", "/v1/tasks", query: [URLQueryItem(name: "view", value: view), URLQueryItem(name: "limit", value: "200")])
     }

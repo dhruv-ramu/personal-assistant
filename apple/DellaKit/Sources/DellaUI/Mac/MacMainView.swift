@@ -15,7 +15,7 @@ public struct MacMainView: View {
         Group {
             switch app.phase {
             case .launching:
-                ProgressView("Starting Della…").task { await app.bootstrap() }
+                ProgressView("Starting Della…")
             case .unpaired, .revoked:
                 PairingView().frame(maxWidth: 520, maxHeight: 640)
             case .paired:
@@ -24,6 +24,7 @@ public struct MacMainView: View {
             }
         }
         .frame(minWidth: 900, minHeight: 560)
+        .task { await app.bootstrap() }  // on the persistent container, not the transient spinner
         .formStyle(.grouped)  // Mac-native sections for every shared form (sheets inherit it)
     }
 

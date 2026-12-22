@@ -50,13 +50,36 @@ public final class AppModel {
         NotificationInbox.shared.attach(reminders)
         NotificationInbox.shared.attach(thread: thread, app: self)
         thread.start(self)
+        // Travelling: the OS switches zones (from location) while Della is running.
+        if tzObserver == nil {
+            tzObserver = NotificationCenter.default.addObserver(
+                forName: .NSSystemTimeZoneDidChange, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in
+                    NSTimeZone.resetSystemTimeZone()
+                    await self?.reportTimeZoneIfChanged()
+                }
+            }
+        }
     }
+
+    @ObservationIgnored private var tzObserver: NSObjectProtocol?
+    @ObservationIgnored private var bootstrapTask: Task<Void, Never>?
 
     public var homeTimeZone: TimeZone {
         me.flatMap { TimeZone(identifier: $0.homeTimezone) } ?? .current
     }
 
+    /// Runs once per launch, in its own unstructured task: callers often start it from a transient
+    /// "Starting…" view whose `.task` is cancelled the moment the phase flips to `.paired`, which
+    /// used to cancel the profile request (and the first reminder sync) mid-flight on the Mac.
     public func bootstrap() async {
+        if let running = bootstrapTask { await running.value; return }
+        let task = Task { await self.runBootstrap() }
+        bootstrapTask = task
+        await task.value
+    }
+
+    private func runBootstrap() async {
         guard let creds = try? store.load() else { phase = .unpaired; return }
         serverURL = creds.serverURL
         api = DellaAPI(baseURL: creds.serverURL, transport: transport, session: session)
@@ -70,6 +93,9 @@ public final class AppModel {
         try await PairingService(serverURL: serverURL, session: session, transport: transport)
             .pair(code: code, platform: platform, deviceName: deviceName)
         api = DellaAPI(baseURL: serverURL, transport: transport, session: session)
+        // A new pairing is a new device to the server: the old offline cache (and its cursor) is
+        // not ours anymore.
+        await reminders.cache.clear()
         phase = .paired
         attachReminders()
         await refreshProfile()
@@ -78,7 +104,35 @@ public final class AppModel {
 
     public func refreshProfile() async {
         guard let api else { return }
-        do { me = try await api.me(); markOnline() } catch { report(error) }
+        do { me = try await api.me(); markOnline() } catch { report(error); return }
+        await reportTimeZoneIfChanged()
+    }
+
+    private static let tzKey = "della.tz.reported"
+
+    /// iOS/macOS set the device zone from the owner's location; tell the server when it changes.
+    public func reportTimeZoneIfChanged(force: Bool = false) async {
+        guard let api, !isDemo else { return }
+        let tz = TimeZone.current.identifier
+        let last = UserDefaults.standard.string(forKey: Self.tzKey)
+        guard force || TimeZoneReport.shouldReport(current: tz, lastReported: last) else { return }
+        do {
+            _ = try await api.setTimezone(TimezoneRequest(timezone: tz))
+            UserDefaults.standard.set(tz, forKey: Self.tzKey)
+            me = try? await api.me()
+            await reminders.sync(reason: "timezone_changed")
+        } catch { report(error) }
+    }
+
+    /// Settings toggle: follow this device's zone, or keep the current home zone.
+    public func setFollowsDevice(_ on: Bool) async {
+        guard let api else { return }
+        do {
+            _ = try await api.setTimezone(TimezoneRequest(timezone: TimeZone.current.identifier, followDevice: on))
+            UserDefaults.standard.set(TimeZone.current.identifier, forKey: Self.tzKey)
+            me = try? await api.me()
+            await reminders.sync(reason: "timezone_changed")
+        } catch { report(error) }
     }
 
     /// Central error routing: offline and revocation change app-wide state.

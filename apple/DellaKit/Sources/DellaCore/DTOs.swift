@@ -252,6 +252,8 @@ public struct MeDTO: Decodable, Sendable, Equatable {
     public let displayName: String
     public let homeTimezone: String
     public let currentTimezone: String
+    /// Home zone follows the owner's devices (default). Optional: older servers omit it.
+    public let timezoneFollowsDevice: Bool?
     public let deviceId: String
     public let domains: [Domain]
 }
@@ -341,5 +343,25 @@ public struct TaskPatchRequest: Encodable, Sendable {
         case .some(.none): try c.encodeNil(forKey: .recurrence)
         case .some(.some(let r)): try c.encode(r, forKey: .recurrence)
         }
+    }
+}
+
+public struct TimezoneRequest: Encodable, Sendable, Equatable {
+    public var timezone: String
+    public var followDevice: Bool?
+    public init(timezone: String, followDevice: Bool? = nil) { self.timezone = timezone; self.followDevice = followDevice }
+}
+
+public struct TimezoneResultDTO: Decodable, Sendable, Equatable {
+    public let homeTimezone: String
+    public let currentTimezone: String
+    public let timezoneFollowsDevice: Bool
+}
+
+/// Each device reports its zone only when *its own* zone changes (or the first time), so a Mac
+/// left at home never keeps overriding the phone the owner travels with.
+public enum TimeZoneReport {
+    public static func shouldReport(current: String, lastReported: String?) -> Bool {
+        current != lastReported
     }
 }
