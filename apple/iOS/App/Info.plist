@@ -24,6 +24,8 @@
 	<string>1.0</string>
 	<key>CFBundleVersion</key>
 	<string>1</string>
+	<key>DellaAppGroup</key>
+	<string>$(DELLA_APP_GROUP)</string>
 	<key>DellaDefaultServerURL</key>
 	<string>$(DELLA_DEFAULT_SERVER_URL)</string>
 	<key>ITSAppUsesNonExemptEncryption</key>

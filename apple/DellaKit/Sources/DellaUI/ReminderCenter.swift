@@ -102,12 +102,18 @@ public final class ReminderCenter {
         defer { syncing = false }
         let results = await queue.flush(api: api)
         announce(results)
+        let shared = await ShareInbox.process(api: api)
+        if shared > 0 { banner = shared == 1 ? "Added 1 shared item to Tasks." : "Added \(shared) shared items to Tasks." }
         pendingActions = await queue.pending()
         let report = await coordinator.sync(provisionalKeep: await queue.provisionalSnoozeReminderIds())
         lastReport = report
         permission = report.permission
         status = try? await api.notificationStatus()
         if (try? await cache.pull(api, now: clock())) != nil { cacheSyncedAt = clock() }
+        if let b = try? await api.briefing() {
+            let redact = (try? await api.notificationSettings())?.redactOnLockScreen ?? true
+            WidgetBridge.write(briefing: b, redact: redact, now: clock())
+        }
         changeToken += 1
     }
 

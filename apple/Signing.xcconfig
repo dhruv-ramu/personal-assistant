@@ -1,6 +1,9 @@
 // Committed defaults. Personal signing values go in Local.xcconfig (git-ignored), e.g.:
 //   DEVELOPMENT_TEAM = ABCDE12345
-//   PRODUCT_BUNDLE_IDENTIFIER = com.yourname.della
-PRODUCT_BUNDLE_IDENTIFIER = com.example.della.ios
+//   DELLA_BUNDLE_ID = com.yourname.della
+DELLA_BUNDLE_ID = com.example.della.ios
 CODE_SIGN_STYLE = Automatic
 #include? "Local.xcconfig"
+PRODUCT_BUNDLE_IDENTIFIER = $(DELLA_BUNDLE_ID)
+// Shared container for the widget snapshot (app + widget extension).
+DELLA_APP_GROUP = group.$(DELLA_BUNDLE_ID)

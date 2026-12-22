@@ -24,6 +24,8 @@ targets:
         product: DellaCore
       - package: DellaKit
         product: DellaUI
+      - target: DellaWidgets
+      - target: DellaShare
     info:
       path: iOS/App/Info.plist
       properties:
@@ -41,6 +43,11 @@ targets:
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
         DellaDefaultServerURL: $(DELLA_DEFAULT_SERVER_URL)
+        DellaAppGroup: $(DELLA_APP_GROUP)
+    entitlements:
+      path: iOS/App/Della.entitlements
+      properties:
+        com.apple.security.application-groups: [$(DELLA_APP_GROUP)]
     configFiles:
       Debug: Signing.xcconfig
       Release: Signing.xcconfig
@@ -52,6 +59,63 @@ targets:
       configs:
         Release:
           DELLA_DEFAULT_SERVER_URL: https://della.example.com
+  DellaWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: iOS/Widgets
+    info:
+      path: iOS/Widgets/Info.plist
+      properties:
+        CFBundleDisplayName: Della Widgets
+        DellaAppGroup: $(DELLA_APP_GROUP)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: iOS/Widgets/DellaWidgets.entitlements
+      properties:
+        com.apple.security.application-groups: [$(DELLA_APP_GROUP)]
+    configFiles:
+      Debug: Signing.xcconfig
+      Release: Signing.xcconfig
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(DELLA_BUNDLE_ID).widgets
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: NO
+        SKIP_INSTALL: YES
+  DellaShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: iOS/Share
+    info:
+      path: iOS/Share/Info.plist
+      properties:
+        CFBundleDisplayName: Della
+        DellaAppGroup: $(DELLA_APP_GROUP)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsText: true
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsImageWithMaxCount: 4
+              NSExtensionActivationSupportsFileWithMaxCount: 1
+    entitlements:
+      path: iOS/Share/DellaShare.entitlements
+      properties:
+        com.apple.security.application-groups: [$(DELLA_APP_GROUP)]
+    configFiles:
+      Debug: Signing.xcconfig
+      Release: Signing.xcconfig
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(DELLA_BUNDLE_ID).share
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: NO
+        SKIP_INSTALL: YES
   DellaUITests:
     type: bundle.ui-testing
     platform: iOS
@@ -64,7 +128,7 @@ targets:
       Release: Signing.xcconfig
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: $(PRODUCT_BUNDLE_IDENTIFIER).uitests
+        PRODUCT_BUNDLE_IDENTIFIER: $(DELLA_BUNDLE_ID).uitests
         TARGETED_DEVICE_FAMILY: "1"
         GENERATE_INFOPLIST_FILE: YES
 schemes:

@@ -80,6 +80,7 @@ public final class AppModel {
             try? store.clear()
             let cache = reminders.cache
             Task { await cache.clear() }  // cached data is erased when this device loses access
+            WidgetBridge.clear()
             api = nil
             me = nil
             phase = .revoked
@@ -112,6 +113,7 @@ public final class AppModel {
     public func signOut() async {
         if let api { try? await api.logout() }
         await reminders.cache.clear()
+        WidgetBridge.clear()
         try? await session.signOutLocally()
         api = nil
         me = nil
