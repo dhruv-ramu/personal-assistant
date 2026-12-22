@@ -94,8 +94,9 @@ def test_refresh_rotation_invalidates_previous(client: TestClient, device: Paire
     )
 
 
-def test_refresh_reuse_revokes_family(client: TestClient, device: Paired, factory) -> None:
+def test_refresh_reuse_revokes_family(client: TestClient, device: Paired, factory, clock) -> None:
     second = client.post("/v1/auth/refresh", json={"refresh_token": device.refresh}).json()["data"]
+    clock.advance(timedelta(seconds=31))  # past the lost-response grace window
     r = client.post("/v1/auth/refresh", json={"refresh_token": device.refresh})  # replay old
     assert r.status_code == 401 and r.json()["error"]["code"] == "refresh_reuse"
     # the legitimate newer session is now revoked too
@@ -146,3 +147,48 @@ def test_no_default_user_exists(client: TestClient) -> None:
         "/v1/auth/pair/complete", json={"challenge_id": _start(client), "code": "AAAAAAAA"}
     )
     assert r.status_code == 401
+
+
+def test_b10_lost_refresh_response_can_be_retried_once(
+    client: TestClient, device: Paired, factory, clock
+) -> None:
+    lost = client.post("/v1/auth/refresh", json={"refresh_token": device.refresh}).json()["data"]
+    clock.advance(timedelta(seconds=5))
+    retry = client.post("/v1/auth/refresh", json={"refresh_token": device.refresh})
+    assert retry.status_code == 200  # same old token, response was "lost": not treated as theft
+    new = retry.json()["data"]
+    # Exactly one session survives: the never-received one is revoked, the retry's works.
+    assert (
+        client.get(
+            "/v1/tasks", headers={"Authorization": f"Bearer {lost['access_token']}"}
+        ).status_code
+        == 401
+    )
+    assert (
+        client.get(
+            "/v1/tasks", headers={"Authorization": f"Bearer {new['access_token']}"}
+        ).status_code
+        == 200
+    )
+    # A second replay of the same old token is reuse: the whole family is revoked.
+    again = client.post("/v1/auth/refresh", json={"refresh_token": device.refresh})
+    assert again.status_code == 401 and again.json()["error"]["code"] == "refresh_reuse"
+    assert (
+        client.get(
+            "/v1/tasks", headers={"Authorization": f"Bearer {new['access_token']}"}
+        ).status_code
+        == 401
+    )
+    with factory() as s:
+        codes = [
+            a.result_code
+            for a in s.scalars(select(AuditLog).where(AuditLog.action == "session.refresh"))
+        ]
+    assert "retry_within_grace" in codes and "reuse_detected" in codes
+
+
+def test_b10_no_grace_once_successor_was_used(client: TestClient, device: Paired) -> None:
+    second = client.post("/v1/auth/refresh", json={"refresh_token": device.refresh}).json()["data"]
+    client.post("/v1/auth/refresh", json={"refresh_token": second["refresh_token"]})
+    r = client.post("/v1/auth/refresh", json={"refresh_token": device.refresh})
+    assert r.status_code == 401 and r.json()["error"]["code"] == "refresh_reuse"

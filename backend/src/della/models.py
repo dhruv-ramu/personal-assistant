@@ -143,6 +143,8 @@ class AuthSession(Base):
     replaced_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     revoked_at: Mapped[datetime | None] = _ts(nullable=True)
     revoke_reason: Mapped[str | None] = mapped_column(String(40))
+    # Lost-response retry: a rotated token may be replayed once within the grace window.
+    grace_used_at: Mapped[datetime | None] = _ts(nullable=True)
 
 
 class AccessGrant(Base):

@@ -95,6 +95,8 @@ class Settings(BaseSettings):
 
     access_token_ttl_seconds: int = 900
     refresh_token_ttl_seconds: int = 30 * 24 * 3600
+    # A refresh whose response was lost can be retried once with the old token within this window.
+    refresh_grace_seconds: int = Field(default=30, ge=0, le=120)
     pairing_code_ttl_seconds: int = Field(default=600, le=600)
     pairing_max_failures_per_window: int = 5
     pairing_failure_window_seconds: int = 900

@@ -89,6 +89,45 @@ class RefreshReuse(Exception):
     """Raised after the family has been revoked; the caller must COMMIT, then return 401."""
 
 
+def _grace_retry(
+    session: Session, settings: Settings, now: datetime, row: AuthSession
+) -> IssuedTokens | None:
+    """Lost-response case (threat model B10): the client rotated, never got the reply, and retries
+    with the old token. Allowed once, within `refresh_grace_seconds`, and only while the successor
+    has not itself been rotated. The unused successor is revoked so only one session survives.
+    Anything else is treated as reuse and revokes the family."""
+    assert row.rotated_at is not None
+    if row.grace_used_at is not None or row.replaced_by_id is None:
+        return None
+    if (now - row.rotated_at).total_seconds() > settings.refresh_grace_seconds:
+        return None
+    successor = session.get(AuthSession, row.replaced_by_id, with_for_update=True)
+    if successor is None or successor.rotated_at is not None or successor.revoked_at is not None:
+        return None
+    successor.revoked_at, successor.revoke_reason = now, "superseded_by_retry"
+    tokens = issue_session(
+        session,
+        settings,
+        now,
+        user_id=row.user_id,
+        device_id=row.device_id,
+        family_id=row.family_id,
+        refresh_expires_at=row.expires_at,
+    )
+    row.grace_used_at = now
+    row.replaced_by_id = tokens.session_id
+    audit.record(
+        session,
+        now=now,
+        action="session.refresh",
+        result_code="retry_within_grace",
+        owner_id=row.user_id,
+        actor_kind="device",
+        actor_id=str(row.device_id),
+    )
+    return tokens
+
+
 def rotate_refresh(
     session: Session, settings: Settings, now: datetime, refresh_token: str
 ) -> IssuedTokens:
@@ -103,6 +142,9 @@ def rotate_refresh(
     if device is None or device.revoked_at is not None:
         raise Unauthorized("This device has been revoked.", code="device_revoked")
     if row.rotated_at is not None:
+        retried = _grace_retry(session, settings, now, row)
+        if retried is not None:
+            return retried
         revoke_family(session, row.family_id, now, "refresh_reuse")
         audit.record(
             session,
