@@ -1,20 +1,6 @@
 import DellaCore
 import SwiftUI
 
-struct PeopleView: View {
-    @State private var later: LaterFeature?
-    var body: some View {
-        NavigationStack {
-            EmptyState("Contacts not yet connected",
-                       message: "Birthdays and follow-ups appear once you choose to connect Contacts. Della won't ask for permission until then.",
-                       systemImage: "person.2",
-                       actionTitle: "Learn about permissions") { later = .contacts }
-                .navigationTitle("People")
-                .sheet(item: $later) { f in FeatureLaterSheet(feature: f.id, gate: f.gate, detail: f.detail) }
-        }
-    }
-}
-
 extension View {
     @ViewBuilder func searchDisabled() -> some View {
         #if os(iOS)

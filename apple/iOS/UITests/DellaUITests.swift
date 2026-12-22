@@ -154,7 +154,7 @@ final class DellaUITests: XCTestCase {
         XCTAssertTrue(app.searchFields.firstMatch.waitForExistence(timeout: 5))
         snap(app, "07-memory")
         app.tabBars.buttons["People"].tap()
-        XCTAssertTrue(app.staticTexts["Contacts not yet connected"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Contacts not connected"].waitForExistence(timeout: 5))
         snap(app, "08-people")
 
         // Settings: nothing may claim to be connected

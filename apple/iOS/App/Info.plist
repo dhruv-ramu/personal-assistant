@@ -33,8 +33,12 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Della shows your next meetings from calendars on this iPhone on the Today screen. Events stay on the phone.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Della uses the camera only when you tap Take Photo to attach a picture to a message.</string>
+	<key>NSContactsUsageDescription</key>
+	<string>Della shows upcoming birthdays from contacts you share with it. Contacts stay on this phone.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Della records voice notes only while you hold the record screen open. Recordings are sent to your own Della server.</string>
 	<key>UIBackgroundModes</key>

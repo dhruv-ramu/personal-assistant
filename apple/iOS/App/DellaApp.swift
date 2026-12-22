@@ -39,7 +39,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 @main
 struct DellaApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
-    @State private var app = DellaApp.makeModel()
+    @State private var app = SharedModel.get()
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {

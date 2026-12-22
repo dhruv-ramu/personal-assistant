@@ -334,3 +334,16 @@ private actor FakeSyncAPI: SyncAPI {
         #expect(await SyncStore(directory: dir).tasks().isEmpty)
     }
 }
+
+@Suite struct BirthdayTests {
+    @Test func nextBirthdayHandlesYearWrapAndLeapDay() {
+        var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "America/Los_Angeles")!
+        let dec30 = cal.date(from: DateComponents(year: 2026, month: 12, day: 30, hour: 15))!
+        let jan2 = Birthdays.next(month: 1, day: 2, now: dec30, calendar: cal)
+        #expect(jan2?.daysAway == 3)
+        let today = Birthdays.next(month: 12, day: 30, now: dec30, calendar: cal)
+        #expect(today?.daysAway == 0)
+        let leap = Birthdays.next(month: 2, day: 29, now: dec30, calendar: cal)  // 2027 is not a leap year
+        #expect(leap.map { cal.component(.day, from: $0.date) } == 28)
+    }
+}

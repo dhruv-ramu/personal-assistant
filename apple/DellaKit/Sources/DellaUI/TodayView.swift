@@ -106,6 +106,7 @@ struct TodayView: View {
         case .loaded(let b):
             attention(b)
             PlanCard()
+            NextUpCard()
             todayCard(b)
             upcoming(b)
             sources(b)
