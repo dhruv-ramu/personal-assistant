@@ -808,6 +808,23 @@ class DailyPlan(Base):
     __table_args__ = (UniqueConstraint("owner_id", "plan_date"),)
 
 
+class ChangeLog(Base):
+    """Append-only feed of canonical entity changes for device sync. Written by database
+    triggers (migration 0008), never by application code, so no write path can skip it."""
+
+    __tablename__ = "change_log"
+    seq: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    owner_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), index=True)
+    entity_type: Mapped[str] = mapped_column(String(20))
+    entity_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    op: Mapped[str] = mapped_column(String(10))
+    changed_at: Mapped[datetime] = _ts(server_now=True)
+    __table_args__ = (
+        CheckConstraint("op IN ('upsert','delete')", name="change_log_op"),
+        Index("change_log_owner_seq_idx", "owner_id", "seq"),
+    )
+
+
 class ScheduleRevision(Base):
     """Append-only log of schedule generations (why the owner's reminder set changed)."""
 

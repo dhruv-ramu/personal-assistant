@@ -23,6 +23,7 @@ from della.api.v1 import (
     integrations,
     memories,
     reminders,
+    sync,
     tasks,
 )
 from della.config import Settings, get_settings
@@ -163,6 +164,7 @@ def create_app(settings: Settings | None = None, clock: Clock | None = None) -> 
         integrations.router,
         reminders.router,
         memories.router,
+        sync.router,
     ):
         app.include_router(router)
     return app
