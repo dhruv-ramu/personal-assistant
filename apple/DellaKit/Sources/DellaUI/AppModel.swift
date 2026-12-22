@@ -21,6 +21,8 @@ public final class AppModel {
     public let outbox: MessageOutbox?
     public let reminders: ReminderCenter
     public let lock = AppLock()
+    /// The one continuous conversation with Della, shared by every screen that shows it.
+    public let thread: ThreadStore
 
     public init(store: CredentialStore, transport: HTTPTransport = URLSessionTransport(),
                 defaultServerURL: URL, outbox: MessageOutbox?,
@@ -29,6 +31,7 @@ public final class AppModel {
                 syncStore: SyncStateStore = UserDefaultsSyncStateStore(),
                 cache: SyncStore = SyncStore(directory: nil),
                 deviceKey: DeviceKeyStore? = KeychainDeviceKey(),
+                reportsReminderSchedule: Bool = true,
                 isDemo: Bool = false) {
         self.store = store
         self.transport = transport
@@ -36,13 +39,17 @@ public final class AppModel {
         self.outbox = outbox
         self.isDemo = isDemo
         self.session = SessionManager(store: store, deviceKey: isDemo ? nil : deviceKey)
-        self.reminders = ReminderCenter(center: notificationCenter, queue: actionQueue, store: syncStore, cache: cache)
+        self.reminders = ReminderCenter(center: notificationCenter, queue: actionQueue, store: syncStore, cache: cache,
+                                        reportsSchedule: reportsReminderSchedule)
+        self.thread = ThreadStore(outbox: outbox, isDemo: isDemo)
     }
 
     private func attachReminders() {
         // Receipts report the phone's *active* zone; deadlines keep their own zones server-side.
         reminders.attach(api: api) { TimeZone.current.identifier }
         NotificationInbox.shared.attach(reminders)
+        NotificationInbox.shared.attach(thread: thread, app: self)
+        thread.start(self)
     }
 
     public var homeTimeZone: TimeZone {
@@ -109,12 +116,14 @@ public final class AppModel {
         if !isDemo {
             await reminders.refreshPermission()
             await reminders.sync(reason: "foreground")
+            await thread.poll(self)
         }
     }
 
     public func signOut() async {
         if let api { try? await api.logout() }
         await reminders.cache.clear()
+        thread.reset()
         WidgetBridge.clear()
         try? await session.signOutLocally()
         api = nil

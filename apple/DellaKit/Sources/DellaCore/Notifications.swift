@@ -16,6 +16,11 @@ public enum NotificationIDs {
     public static let acknowledge = "ACKNOWLEDGE"
     public static let snooze15 = "SNOOZE_15"
     public static let openTask = "OPEN_TASK"
+    /// Della's replies (iMessage-style banners with inline Reply).
+    public static let messagePrefix = "della.msg."
+    public static let messageCategory = "DELLA_MESSAGE"
+    public static let reply = "REPLY"
+    public static func message(_ messageId: String) -> String { messagePrefix + messageId }
 
     public static func reminder(_ reminderId: String) -> String { reminderPrefix + reminderId }
     public static func provisionalSnooze(_ reminderId: String) -> String { provisionalSnoozePrefix + reminderId }
@@ -161,7 +166,6 @@ public struct SystemNotificationCenter: NotificationCenterClient {
     }
 
     public func registerCategories() async {
-        #if os(iOS)
         let ack = UNNotificationAction(identifier: NotificationIDs.acknowledge, title: "Acknowledge", options: [])
         let snooze = UNNotificationAction(identifier: NotificationIDs.snooze15, title: "Snooze 15m", options: [])
         let open = UNNotificationAction(identifier: NotificationIDs.openTask, title: "Open Task", options: [.foreground])
@@ -169,8 +173,11 @@ public struct SystemNotificationCenter: NotificationCenterClient {
                                          intentIdentifiers: [], options: [])
         let checkIn = UNNotificationCategory(identifier: NotificationIDs.checkInCategory, actions: [],
                                              intentIdentifiers: [], options: [])
-        center.setNotificationCategories([cat, checkIn])
-        #endif
+        let reply = UNTextInputNotificationAction(identifier: NotificationIDs.reply, title: "Reply", options: [],
+                                                  textInputButtonTitle: "Send", textInputPlaceholder: "Message Della")
+        let message = UNNotificationCategory(identifier: NotificationIDs.messageCategory, actions: [reply],
+                                             intentIdentifiers: [], options: [])
+        center.setNotificationCategories([cat, checkIn, message])
     }
 
     static func map(_ s: UNAuthorizationStatus) -> NotificationPermission {

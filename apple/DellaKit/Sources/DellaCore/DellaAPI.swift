@@ -121,6 +121,14 @@ public actor DellaAPI {
         return try await call("GET", "/v1/chat/conversations/\(id)/messages", query: q)
     }
 
+    /// The owner's one continuous thread with Della: every message, oldest first, across earlier chats.
+    public func threadMessages(beforeSeq: Int? = nil, afterSeq: Int? = nil, limit: Int = 50) async throws -> [MessageDTO] {
+        var q = [URLQueryItem(name: "limit", value: String(limit))]
+        if let beforeSeq { q.append(URLQueryItem(name: "before_seq", value: String(beforeSeq))) }
+        if let afterSeq { q.append(URLQueryItem(name: "after_seq", value: String(afterSeq))) }
+        return try await call("GET", "/v1/chat/thread/messages", query: q)
+    }
+
     /// Idempotent: the same `clientEventId` always maps to the same run, so retries after a lost
     /// response never start a second (paid) generation.
     public func submitTurn(_ turn: TurnRequest) async throws -> TurnReceiptDTO {

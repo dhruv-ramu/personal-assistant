@@ -109,6 +109,75 @@ def create_conversation(
     return c
 
 
+def primary_conversation(
+    session: Session, *, owner_id: uuid.UUID, scope: DomainScope, now: datetime
+) -> Conversation:
+    """The owner's single continuous thread. Adopts the most recently used personal conversation
+    the first time (so existing history flows into it), otherwise creates one."""
+    c = session.scalar(
+        select(Conversation).where(Conversation.owner_id == owner_id, Conversation.is_primary)
+    )
+    if c is not None:
+        if c.archived_at is not None:
+            c.archived_at = None
+        return c
+    personal = scope.by_slug.get("personal") or next(iter(scope.ids))
+    c = session.scalar(
+        select(Conversation)
+        .where(
+            Conversation.owner_id == owner_id,
+            Conversation.domain_id == personal,
+            Conversation.archived_at.is_(None),
+        )
+        .order_by(Conversation.updated_at.desc())
+        .limit(1)
+        .with_for_update()
+    )
+    if c is None:
+        c = Conversation(
+            id=uuid.uuid4(),
+            owner_id=owner_id,
+            domain_id=personal,
+            title="Della",
+            created_at=now,
+            updated_at=now,
+            version=1,
+        )
+        session.add(c)
+    c.is_primary = True
+    c.title = "Della"
+    session.flush()
+    return c
+
+
+def thread_messages(
+    session: Session,
+    *,
+    owner_id: uuid.UUID,
+    scope: DomainScope,
+    before_seq: int | None,
+    after_seq: int | None,
+    limit: int,
+) -> tuple[list[Message], int | None]:
+    """One contiguous history across all of the owner's conversations (earlier separate chats
+    appear as older messages), filtered to the caller's domains."""
+    q = select(Message).where(
+        Message.owner_id == owner_id,
+        Message.domain_id.in_(scope.ids),
+        Message.conversation_id.is_not(None),
+    )
+    if after_seq is not None:
+        rows = list(
+            session.scalars(q.where(Message.seq > after_seq).order_by(Message.seq).limit(limit))
+        )
+        return rows, (rows[-1].seq if rows else after_seq)
+    if before_seq is not None:
+        q = q.where(Message.seq < before_seq)
+    rows = list(session.scalars(q.order_by(Message.seq.desc()).limit(limit)))
+    rows.reverse()
+    return rows, (rows[0].seq if rows and len(rows) == limit else None)
+
+
 def list_conversations(
     session: Session,
     *,
@@ -332,6 +401,9 @@ def submit_turn(
         conv = get_conversation(session, owner_id, scope, conversation_id, for_update=True)
         if conv.archived_at is not None:
             raise Conflict("This conversation is archived.", code="conversation_archived")
+    elif domain == "personal":
+        # No conversation given: the message joins the owner's single continuous thread.
+        conv = primary_conversation(session, owner_id=owner_id, scope=scope, now=now)
     else:
         conv = create_conversation(
             session,

@@ -2,9 +2,10 @@
 import DellaCore
 import Observation
 import SwiftUI
+import UserNotifications
 
 public enum MacSection: String, Hashable, CaseIterable, Identifiable, Sendable {
-    case today, inbox, upcoming, all, waiting, completed, chat, memory, people
+    case chat, today, inbox, upcoming, all, waiting, completed, memory, people
     public var id: String { rawValue }
 
     var title: String {
@@ -15,7 +16,7 @@ public enum MacSection: String, Hashable, CaseIterable, Identifiable, Sendable {
         case .all: "All Tasks"
         case .waiting: "Waiting"
         case .completed: "Completed"
-        case .chat: "Chat"
+        case .chat: "Della"
         case .memory: "Memory"
         case .people: "People"
         }
@@ -29,7 +30,7 @@ public enum MacSection: String, Hashable, CaseIterable, Identifiable, Sendable {
         case .all: "checklist"
         case .waiting: "hourglass"
         case .completed: "checkmark.circle"
-        case .chat: "bubble.left.and.bubble.right"
+        case .chat: "message"
         case .memory: "brain"
         case .people: "person.2"
         }
@@ -37,11 +38,11 @@ public enum MacSection: String, Hashable, CaseIterable, Identifiable, Sendable {
 
     var shortcut: KeyEquivalent? {
         switch self {
-        case .today: "1"
-        case .inbox: "2"
-        case .upcoming: "3"
-        case .all: "4"
-        case .chat: "5"
+        case .chat: "1"
+        case .today: "2"
+        case .inbox: "3"
+        case .upcoming: "4"
+        case .all: "5"
         case .memory: "6"
         default: nil
         }
@@ -53,7 +54,7 @@ public enum MacSection: String, Hashable, CaseIterable, Identifiable, Sendable {
 /// Window-wide navigation and command state (shared by menus, toolbar and views).
 @MainActor @Observable
 public final class MacNav {
-    public var section: MacSection? = .today
+    public var section: MacSection? = .chat
     public var newTaskRequested = 0
     public var refreshRequested = 0
     public var completeSelectionRequested = 0
@@ -91,12 +92,57 @@ public struct DellaCommands: Commands {
 
 #if os(macOS)
 /// Settings window (⌘,): the same settings as on iPhone, sized for a Mac window.
+/// Messages-style notification settings for this Mac.
+struct MacNotificationSettings: View {
+    @Environment(AppModel.self) private var app
+    @AppStorage("della.mac.reminderAlerts") private var reminderAlerts = true
+    @State private var status: UNAuthorizationStatus?
+
+    var body: some View {
+        Form {
+            Section {
+                LabeledContent("Notifications") {
+                    switch status {
+                    case .authorized, .provisional: Text("Allowed").foregroundStyle(.secondary)
+                    case .denied: Button("Open System Settings…") { openSystemSettings() }
+                    default: Button("Allow Notifications") { Task { await request() } }
+                    }
+                }
+                Text("Della's replies arrive as banners with Reply, like Messages, while Della is running (it stays in the menu bar when you close the window). Unread replies show on the Dock icon.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section {
+                Toggle("Reminder alerts on this Mac", isOn: $reminderAlerts)
+                Text("Shows the same reminders as your iPhone, with Acknowledge and Snooze. Your iPhone stays the device Della reports reminders to. Takes effect the next time you open Della.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .task { status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus }
+    }
+
+    private func request() async {
+        _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
+        status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+    }
+
+    private func openSystemSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+}
+
 public struct MacSettingsView: View {
     @Environment(AppModel.self) private var app
     public init() {}
     public var body: some View {
         Group {
-            if app.phase == .paired { SettingsView() } else { Text("Pair this Mac first.").padding(40) }
+            if app.phase == .paired {
+                TabView {
+                    MacNotificationSettings().tabItem { Label("Notifications", systemImage: "bell.badge") }
+                    SettingsView().tabItem { Label("Della", systemImage: "gearshape") }
+                }
+            } else { Text("Pair this Mac first.").padding(40) }
         }
         .formStyle(.grouped)
         .frame(minWidth: 520, minHeight: 560)

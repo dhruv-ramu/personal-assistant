@@ -6,14 +6,17 @@ Mac; no Apple Developer membership needed). It talks to the same Della server as
 which you can revoke from Settings → Device sessions on either device.
 
 ## What's in it
-- **Window** — sidebar with live counts: Today, Inbox, Upcoming, All Tasks, Waiting, Completed,
-  Chat, Memory, People. Offline it shows your last-synced data, labelled.
+- **Della (the default view)** — one continuous conversation, like Messages: blue bubbles for you,
+  grey for Della, time headers, a typing indicator, "Delivered", Return to send. It is the same
+  thread as on your iPhone; earlier separate chats appear as older history.
+- **Window** — sidebar with live counts: Della (unread badge), Today, Inbox, Upcoming, All Tasks,
+  Waiting, Completed, Memory, People. Offline it shows your last-synced data, labelled.
 - **Today** — counts at a glance, quick add (“What needs doing?” + No date / Today / Tomorrow /
   Next week, `!` for high priority), Needs attention with Acknowledge / Snooze, Due today, your
   plan, suggestions, Google Calendar (when connected), Mac calendar “Next up”, This week.
 - **Tasks** — sortable table (task, due, priority, reminders, repeats, area), filter field,
   inspector with the full task detail, reminders and history; double-click to edit.
-- **Chat / Memory / People** — the same features as on iPhone.
+- **Memory / People** — the same features as on iPhone.
 - **Quick Capture** — a floating window (⇧⌘N or from the menu bar): Return adds a task,
   ⌘Return asks Della instead (it can propose a task with a proper deadline).
 - **Menu bar** — today's counts, quick add, clipboard capture, folder indexing (one folder you
@@ -25,11 +28,17 @@ which you can revoke from Settings → Device sessions on either device.
 |---|---|
 | ⌘N | New task |
 | ⇧⌘N | Quick Capture |
-| ⌘1 … ⌘6 | Today, Inbox, Upcoming, All Tasks, Chat, Memory |
+| ⌘1 … ⌘6 | Della, Today, Inbox, Upcoming, All Tasks, Memory |
 | ⌘↩ or Space | Complete selected tasks |
 | ⌘R | Sync now |
 | ⌥⌘I | Show/hide the inspector |
 
+## Notifications (like Messages)
+- Della's replies arrive as banners with **Reply** while Della is running (closing the window
+  keeps it in the menu bar). Unread replies badge the Dock icon and the sidebar.
+- **Reminder alerts on this Mac** (Settings › Notifications, on by default): the same reminders
+  as your iPhone, with Acknowledge and Snooze. Your iPhone stays the device Della reports reminder
+  delivery for (ADR-0006).
+
 ## By design
-- The **iPhone is the alert device**; the Mac doesn't schedule duplicate notifications.
 - Calendar and Contacts are read on the Mac only when you tap Connect, and never uploaded.

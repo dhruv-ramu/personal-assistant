@@ -25,7 +25,7 @@ public enum AppTab: Hashable { case today, chat, tasks, memory, people }
 
 struct MainTabs: View {
     @Environment(AppModel.self) private var app
-    @State private var tab: AppTab = .today
+    @State private var tab: AppTab = .chat
     @State private var showSettings = false
     @State private var tasksPath = NavigationPath()
 
@@ -41,10 +41,13 @@ struct MainTabs: View {
                 ReminderBanner(message: message) { app.reminders.banner = nil }
             }
             TabView(selection: $tab) {
+                Tab("Della", systemImage: "message.fill", value: .chat) {
+                    NavigationStack { ThreadView() }
+                }
+                .badge(app.thread.unread)
                 Tab("Today", systemImage: "sun.max", value: .today) {
                     TodayView(openTasks: { tab = .tasks }, openSettings: { showSettings = true })
                 }
-                Tab("Chat", systemImage: "bubble.left.and.bubble.right", value: .chat) { ConversationListView() }
                 Tab("Tasks", systemImage: "checklist", value: .tasks) { TasksView(path: $tasksPath) }
                 Tab("Memory", systemImage: "brain", value: .memory) { MemoryView() }
                 Tab("People", systemImage: "person.2", value: .people) { PeopleView() }
@@ -53,6 +56,7 @@ struct MainTabs: View {
         }
         .sheet(isPresented: $showSettings) { SettingsView() }
         // Notification tap / "Open Task": route to Task Detail (auth is already required to be here).
+        .onChange(of: app.thread.openRequested) { showSettings = false; tab = .chat }
         .onChange(of: app.reminders.checkInRoute, initial: true) { _, route in
             if route != nil { showSettings = false; tab = .today }
         }

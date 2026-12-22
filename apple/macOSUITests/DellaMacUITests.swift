@@ -19,10 +19,23 @@ final class DellaMacUITests: XCTestCase {
         }
         let sidebarToday = app.outlines.staticTexts["Today"].firstMatch
         XCTAssertTrue(sidebarToday.waitForExistence(timeout: 20), "pairing did not complete")
+        // Opens on the one Della thread, like Messages. Send a message; Return sends.
+        let composer = app.descendants(matching: .any)["composer"].firstMatch
+        XCTAssertTrue(composer.waitForExistence(timeout: 10), "the thread should be the default view")
+        sleep(2)
+        composer.click()
+        composer.typeText("What's on my plate today?\n")
+        XCTAssertTrue(app.staticTexts["Delivered"].waitForExistence(timeout: 15), "message was not delivered to the server")
+        // Wait for Della's reply to finish (the Stop button goes away).
+        let stop = app.descendants(matching: .any)["stop"].firstMatch
+        let done = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: stop)
+        wait(for: [done], timeout: 45)
+        sleep(1)
+        snap(app, "mac-00-thread")
+        sidebarToday.click()
         sleep(2)
         snap(app, "mac-01-today")
-        for (name, file) in [("All Tasks", "mac-02-tasks"), ("Upcoming", "mac-03-upcoming"), ("Chat", "mac-04-chat"),
-                             ("Memory", "mac-05-memory")] {
+        for (name, file) in [("All Tasks", "mac-02-tasks"), ("Upcoming", "mac-03-upcoming"), ("Memory", "mac-05-memory")] {
             app.outlines.staticTexts[name].firstMatch.click()
             sleep(2)
             snap(app, file)

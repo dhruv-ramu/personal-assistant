@@ -32,7 +32,18 @@ final class ConversationModel {
     private var followers: [String: Task<Void, Never>] = [:]
     private var lastUIUpdate: [String: Date] = [:]
 
-    init(conversationId: String?) { self.conversationId = conversationId }
+    /// True for the one continuous thread: history spans every earlier chat and new turns are sent
+    /// without a conversation id (the server routes them to the owner's thread).
+    let isThread: Bool
+
+    init(conversationId: String?) { self.conversationId = conversationId; isThread = false }
+    init(thread: Void) { conversationId = nil; isThread = true }
+
+    private func page(_ api: DellaAPI, beforeSeq: Int? = nil) async throws -> [MessageDTO] {
+        if isThread { return try await api.threadMessages(beforeSeq: beforeSeq) }
+        guard let id = conversationId else { return [] }
+        return try await api.conversationMessages(id: id, beforeSeq: beforeSeq)
+    }
 
     var activeRun: (runId: String, assistantId: String)? {
         for m in messages.reversed() where m.role == "assistant" {
@@ -61,12 +72,13 @@ final class ConversationModel {
         guard let api = app.api else { return }
         if aiStatus == nil { aiStatus = try? await api.aiStatus() }
         await refreshPending(app)
-        guard let id = conversationId else { return }
+        guard isThread || conversationId != nil else { return }
         isLoading = messages.isEmpty
         defer { isLoading = false }
         do {
-            let page = try await api.conversationMessages(id: id)
+            let page = try await page(api)
             messages = page
+            if isThread { app.thread.ingest(page, app) }
             hasOlder = page.count == 50
             loadError = nil
             app.markOnline()
@@ -78,9 +90,9 @@ final class ConversationModel {
     }
 
     func loadOlder(_ app: AppModel) async {
-        guard let api = app.api, let id = conversationId, hasOlder, let first = messages.first else { return }
+        guard let api = app.api, isThread || conversationId != nil, hasOlder, let first = messages.first else { return }
         do {
-            let older = try await api.conversationMessages(id: id, beforeSeq: first.seq)
+            let older = try await page(api, beforeSeq: first.seq)
             hasOlder = older.count == 50
             messages = older + messages
         } catch { hasOlder = false }
@@ -96,6 +108,7 @@ final class ConversationModel {
     private func refreshPending(_ app: AppModel) async {
         let all = await app.outbox?.pending() ?? []
         pending = all.filter { ($0.conversationId == nil && conversationId == nil) || $0.conversationId == conversationId }
+            .sorted { $0.sequence < $1.sequence }
     }
 
     // MARK: sending
@@ -119,6 +132,15 @@ final class ConversationModel {
         await flush(app)
     }
 
+    /// Sends text without touching the composer (used by Reply from a notification).
+    func sendText(_ text: String, _ app: AppModel) async {
+        let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !body.isEmpty, let outbox = app.outbox else { return }
+        _ = try? await outbox.enqueue(body: body, domain: "personal", conversationId: conversationId, attachmentIds: [])
+        await refreshPending(app)
+        await flush(app)
+    }
+
     /// Sends queued turns in order. Each carries its client UUID, so a retry after a lost response
     /// returns the same run instead of starting a second generation.
     func flush(_ app: AppModel) async {
@@ -129,7 +151,7 @@ final class ConversationModel {
                 let turn = TurnRequest(conversationId: entry.conversationId ?? conversationId, clientEventId: entry.id,
                                        text: entry.body, attachmentIds: entry.attachmentIds ?? [])
                 let receipt = try await api.submitTurn(turn)
-                if conversationId == nil { conversationId = receipt.conversationId }
+                if conversationId == nil && !isThread { conversationId = receipt.conversationId }
                 await outbox.remove(entry.id)
                 app.markOnline()
                 actionError = nil
@@ -195,10 +217,14 @@ final class ConversationModel {
         }
     }
 
-    private func reloadQuietly(_ app: AppModel) async {
-        guard let api = app.api, let id = conversationId, let page = try? await api.conversationMessages(id: id) else { return }
-        messages = page
+    func reloadQuietly(_ app: AppModel) async {
+        guard let api = app.api, let page = try? await page(api) else { return }
+        // Keep older pages the owner already scrolled back to.
+        let firstNew = page.first?.seq ?? Int.max
+        messages = messages.filter { $0.seq < firstNew } + page
         for m in page where !m.isGenerating { live[m.id] = nil }
+        if isThread { app.thread.ingest(page, app) }
+        resumeGenerating(app)
     }
 
     func stop(_ app: AppModel) async {
@@ -271,323 +297,7 @@ final class ConversationModel {
     }
 }
 
-struct ConversationView: View {
-    @Environment(AppModel.self) private var app
-    @State private var model: ConversationModel
-    @State private var showPhotos = false
-    @State private var photoItems: [PhotosPickerItem] = []
-    @State private var showFiles = false
-    @State private var showCamera = false
-    @State private var showRecorder = false
-    @State private var isAtBottom = true
-    @FocusState private var composerFocused: Bool
-
-    init(conversationId: String?) { _model = State(initialValue: ConversationModel(conversationId: conversationId)) }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            if let e = model.actionError {
-                ErrorBanner(e.userMessage).padding(.horizontal).onTapGesture { model.actionError = nil }
-            }
-            messages
-            statusBar
-            if !model.attachments.isEmpty {
-                AttachmentTray(drafts: model.attachments, onRemove: { model.remove($0, app) }, onRetry: { model.upload($0.id, app) })
-                    .padding(.vertical, Theme.Space.xs)
-            }
-            Divider()
-            composer
-        }
-        .navigationTitle("Della")
-        .inlineNavigationTitle()
-        .task { await model.load(app); await model.flush(app) }
-        .photosPicker(isPresented: $showPhotos, selection: $photoItems, maxSelectionCount: 4, matching: .images)
-        .onChange(of: photoItems) { Task { await importPhotos() } }
-        .fileImporter(isPresented: $showFiles, allowedContentTypes: [.pdf, .plainText, .mpeg4Audio, .wav],
-                      allowsMultipleSelection: false) { result in importFile(result) }
-        #if os(iOS)
-        .fullScreenCover(isPresented: $showCamera) {
-            CameraPicker { raw in
-                if let jpeg = MediaPrep.jpeg(from: raw) { model.attach(kind: "image", filename: "camera.jpg", data: jpeg, app) }
-            }
-            .ignoresSafeArea()
-        }
-        .sheet(isPresented: $showRecorder) {
-            VoiceRecorderSheet(onSend: { data, art in
-                model.attach(kind: "audio", filename: "voice-note.m4a", data: data, app, artifact: art)
-            }, onUseText: { text in model.draft = model.draft.isEmpty ? text : model.draft + " " + text })
-        }
-        #endif
-    }
-
-    // MARK: messages
-
-    @ViewBuilder private var messages: some View {
-        if model.isLoading {
-            LoadingSkeleton(rows: 4).padding()
-            Spacer()
-        } else if model.rows.isEmpty, let e = model.loadError {
-            ErrorBanner(e.userMessage) { Task { await model.load(app) } }.padding()
-            Spacer()
-        } else if model.rows.isEmpty {
-            EmptyState("New chat", message: emptyMessage, systemImage: "bubble.left.and.bubble.right")
-        } else {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(spacing: Theme.Space.m) {
-                        if model.hasOlder && model.conversationId != nil {
-                            Button("Load earlier messages") { Task { await model.loadOlder(app) } }.font(.caption)
-                        }
-                        ForEach(model.rows) { row in rowView(row).id(row.id) }
-                    }
-                    .padding()
-                }
-                .defaultScrollAnchor(.bottom)
-                .scrollDismissesKeyboard(.interactively)
-                .onScrollGeometryChange(for: Bool.self) { geo in
-                    geo.contentOffset.y + geo.containerSize.height >= geo.contentSize.height - 80
-                } action: { _, atBottom in isAtBottom = atBottom }
-                .onChange(of: model.rows.count) { scrollIfFollowing(proxy) }
-                .onChange(of: model.live) { scrollIfFollowing(proxy) }
-                .refreshable { await model.load(app) }
-            }
-        }
-    }
-
-    private var emptyMessage: String {
-        if model.aiStatus?.lanes["balanced"]?.isMock == true {
-            return "Replies come from a development mock model until an AI provider is configured on your server."
-        }
-        return "Ask anything, or attach a photo, PDF or voice note."
-    }
-
-    /// Follow new output only if the owner is already at the bottom; never yank them away from history.
-    private func scrollIfFollowing(_ proxy: ScrollViewProxy) {
-        guard isAtBottom, let last = model.rows.last else { return }
-        proxy.scrollTo(last.id, anchor: .bottom)
-    }
-
-    @ViewBuilder private func rowView(_ row: ConversationRow) -> some View {
-        switch row.kind {
-        case .local(let e):
-            HStack {
-                Spacer(minLength: 48)
-                VStack(alignment: .trailing, spacing: Theme.Space.xs) {
-                    Text(e.body).padding(Theme.Space.m)
-                        .background(Theme.accent.opacity(0.18), in: RoundedRectangle(cornerRadius: Theme.cornerRadius, style: .continuous))
-                    if e.state == .failed {
-                        HStack {
-                            Label(e.lastError ?? "Not sent", systemImage: "exclamationmark.circle").foregroundStyle(Theme.danger)
-                            Button("Retry") { Task { await model.retrySend(e, app) } }
-                            Button("Edit") { Task { await model.discardFailed(e, app) } }
-                        }.font(.caption)
-                    } else {
-                        Label("Waiting to send", systemImage: "clock").font(.caption2).foregroundStyle(.secondary)
-                    }
-                }
-            }
-        case .server(let m):
-            ChatMessageBubble(message: m, live: model.live[m.id],
-                              onConfirm: { Task { await model.confirm(m, app) } },
-                              onDismiss: { Task { await model.dismiss(m, app) } },
-                              onRetry: { Task { await model.retry(assistant: m, app) } })
-        }
-    }
-
-    // MARK: status + composer
-
-    @ViewBuilder private var statusBar: some View {
-        HStack(spacing: Theme.Space.s) {
-            if app.isOffline {
-                Label("Offline", systemImage: "wifi.slash")
-            } else if let lane = model.aiStatus?.lanes["balanced"] {
-                if lane.ready {
-                    Label(lane.isMock == true ? "Mock model" : (lane.model ?? "AI"), systemImage: "circle.fill")
-                        .foregroundStyle(lane.isMock == true ? .orange : .green)
-                } else {
-                    Label("AI provider not configured", systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(Theme.warning)
-                }
-            }
-            Spacer()
-            if model.attachments.contains(where: { if case .uploading = $0.state { true } else { false } }) {
-                Text("Uploading…")
-            }
-        }
-        .font(.caption)
-        .foregroundStyle(.secondary)
-        .padding(.horizontal)
-        .padding(.top, Theme.Space.xs)
-    }
-
-    private var composer: some View {
-        HStack(alignment: .bottom, spacing: Theme.Space.s) {
-            Menu {
-                #if os(iOS)
-                Button { Task { await openCamera() } } label: { Label("Take Photo", systemImage: "camera") }
-                #endif
-                Button { showPhotos = true } label: { Label("Photo Library", systemImage: "photo.on.rectangle") }
-                Button { showFiles = true } label: { Label("Choose File", systemImage: "doc") }
-                #if os(iOS)
-                Button { showRecorder = true } label: { Label("Record Voice Note", systemImage: "mic") }
-                #endif
-            } label: { Image(systemName: "plus.circle").font(.title2) }
-                .frame(minWidth: Theme.minTapTarget, minHeight: Theme.minTapTarget)
-                .disabled(model.attachments.count >= 4)
-                .accessibilityLabel("Attach a photo, file or voice note")
-            TextField("Message Della…", text: $model.draft, axis: .vertical)
-                .lineLimit(1...6)
-                .focused($composerFocused)
-                .textFieldStyle(.roundedBorder)
-                .accessibilityIdentifier("composer")
-            #if os(iOS)
-            Button { showRecorder = true } label: { Image(systemName: "mic").font(.title3) }
-                .frame(minWidth: Theme.minTapTarget, minHeight: Theme.minTapTarget)
-                .accessibilityLabel("Record a voice note")
-            #endif
-            if model.activeRun != nil {
-                Button { Task { await model.stop(app) } } label: { Image(systemName: "stop.circle.fill").font(.title2) }
-                    .frame(minWidth: Theme.minTapTarget, minHeight: Theme.minTapTarget)
-                    .accessibilityLabel("Stop generating")
-                    .accessibilityIdentifier("stop")
-            } else {
-                Button {
-                    composerFocused = false
-                    Task { await model.send(app) }
-                } label: { Image(systemName: "arrow.up.circle.fill").font(.title2) }
-                    .frame(minWidth: Theme.minTapTarget, minHeight: Theme.minTapTarget)
-                    .disabled(!model.canSend)
-                    .accessibilityLabel("Send")
-            }
-        }
-        .padding(.horizontal, Theme.Space.s)
-        .padding(.vertical, Theme.Space.xs)
-    }
-
-    // MARK: importing
-
-    #if os(iOS)
-    private func openCamera() async {
-        switch await CameraAccess.request() {
-        case .available: showCamera = true
-        case .denied: model.actionError = .validation("Camera access is off for Della. Turn it on in iOS Settings › Della › Camera.")
-        case .unavailable: model.actionError = .validation("This device has no camera available (the simulator doesn't).")
-        }
-    }
-    #endif
-
-    private func importPhotos() async {
-        let items = photoItems
-        photoItems = []
-        for (i, item) in items.enumerated() {
-            guard let raw = try? await item.loadTransferable(type: Data.self) else {
-                model.actionError = .validation("That photo couldn't be read. Try another.")
-                continue
-            }
-            guard let jpeg = MediaPrep.jpeg(from: raw) else {
-                model.actionError = .validation("That image format isn't supported.")
-                continue
-            }
-            model.attach(kind: "image", filename: "photo-\(i + 1).jpg", data: jpeg, app)
-        }
-    }
-
-    private func importFile(_ result: Result<[URL], Error>) {
-        guard case .success(let urls) = result, let url = urls.first else { return }
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        // Copy the bytes now, while access is granted; the original path is never stored.
-        guard let data = try? Data(contentsOf: url) else {
-            model.actionError = .validation("That file is no longer available. Re-select it.")
-            return
-        }
-        let type = UTType(filenameExtension: url.pathExtension) ?? .data
-        guard let kind = MediaPrep.kind(for: type) else {
-            model.actionError = .validation("Della supports PDF, plain text and audio files.")
-            return
-        }
-        model.attach(kind: kind, filename: url.lastPathComponent, data: data, app)
-    }
-}
-
-/// Message bubble with streaming text, status, sources and attachments.
-struct ChatMessageBubble: View {
-    let message: MessageDTO
-    let live: RunTranscript?
-    let onConfirm: () -> Void
-    let onDismiss: () -> Void
-    let onRetry: () -> Void
-
-    private var isUser: Bool { message.role == "user" }
-    private var text: String { live?.text ?? message.body }
-    private var state: String { live?.state ?? message.status ?? "completed" }
-    private var generating: Bool { ["pending", "processing", "queued", "running", "cancel_requested"].contains(state) }
-
-    var body: some View {
-        HStack {
-            if isUser { Spacer(minLength: 48) }
-            VStack(alignment: isUser ? .trailing : .leading, spacing: Theme.Space.xs) {
-                if let atts = message.attachments, !atts.isEmpty {
-                    ForEach(atts) { MessageAttachmentView(artifact: $0) }
-                }
-                if !(isUser && message.body == "(attachment)") {
-                    bubbleText
-                }
-                if let p = message.proposal, !generating {
-                    ActionProposalCard(proposal: p, state: message.proposalState, messageId: message.id, onConfirm: onConfirm, onDismiss: onDismiss)
-                }
-                if !isUser, let sources = message.sources, !sources.isEmpty, !generating {
-                    Text("Sources: " + sources.map(\.label).joined(separator: ", "))
-                        .font(.caption2).foregroundStyle(.secondary)
-                }
-                footer
-            }
-            if !isUser { Spacer(minLength: 48) }
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(isUser ? "You" : "Della")
-    }
-
-    @ViewBuilder private var bubbleText: some View {
-        Group {
-            if generating && text.isEmpty {
-                HStack(spacing: Theme.Space.s) {
-                    ProgressView().controlSize(.small)
-                    Text(state == "cancel_requested" ? "Stopping…" : "Della is thinking…").foregroundStyle(.secondary)
-                }
-                .accessibilityLabel("Della is generating a reply")
-            } else {
-                Text(text + (generating ? " ▍" : ""))
-                    .textSelection(.enabled)
-                    .accessibilityLabel(generating ? "Della, still writing: \(text)" : text)
-            }
-        }
-        .padding(Theme.Space.m)
-        .background(isUser ? Theme.accent.opacity(0.18) : Theme.cardBackground,
-                    in: RoundedRectangle(cornerRadius: Theme.cornerRadius, style: .continuous))
-        .contextMenu { Button("Copy") { copyToPasteboard(text) } }
-    }
-
-    @ViewBuilder private var footer: some View {
-        HStack(spacing: Theme.Space.s) {
-            switch state {
-            case "interrupted":
-                Label(live?.errorMessage ?? "Interrupted", systemImage: "exclamationmark.triangle").foregroundStyle(Theme.warning)
-                Button("Retry", action: onRetry)
-            case "failed":
-                Label(live?.errorMessage ?? "Couldn't answer", systemImage: "xmark.octagon").foregroundStyle(Theme.danger)
-                Button("Retry", action: onRetry)
-            case "cancelled":
-                Label("Stopped", systemImage: "stop.circle").foregroundStyle(.secondary)
-            default:
-                if !isUser && message.isMock { Text("Mock model") }
-                if let d = DellaDates.parseInstant(message.createdAt) { Text(d.formatted(date: .omitted, time: .shortened)) }
-            }
-        }
-        .font(.caption2)
-        .foregroundStyle(.secondary)
-    }
-}
+/* iMessage-style views live in ThreadView.swift */
 
 func copyToPasteboard(_ s: String) {
     #if os(iOS)

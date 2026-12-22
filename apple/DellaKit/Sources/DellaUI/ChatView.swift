@@ -316,12 +316,19 @@ public struct ActionProposalCard: View {
 
     @ViewBuilder private var taskDetails: some View {
         if let due = proposal.due, let label = DellaDates.fullDueLabel(due, homeTimeZone: app.homeTimeZone) {
-            Text("Due: \(label)").font(.subheadline)
-            if let tz = due.timezone { Text(tz).font(.caption).foregroundStyle(.secondary) }
+            Text("Due: \(label)").font(.subheadline).fixedSize(horizontal: false, vertical: true)
+            if let tz = due.timezone {
+                // "America/Los_Angeles" is one unbreakable word; let it wrap at large text sizes.
+                Text(tz.replacingOccurrences(of: "_", with: " ").replacingOccurrences(of: "/", with: "/\u{200B}"))
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    .accessibilityLabel(tz.replacingOccurrences(of: "_", with: " "))
+            }
         } else {
             Text("No due date").font(.subheadline)
         }
-        if let src = proposal.dueSourceText { Text("From “\(src)”").font(.caption).foregroundStyle(.secondary) }
+        if let src = proposal.dueSourceText {
+            Text("From “\(src)”").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
         if let p = preview, state == "proposed" {
             Text(p.reminders.isEmpty ? "Reminder: none scheduled"
                  : "Reminder: " + p.reminders.map { DellaDates.reminderLabel($0.fireAt, in: app.homeTimeZone) }.joined(separator: ", "))

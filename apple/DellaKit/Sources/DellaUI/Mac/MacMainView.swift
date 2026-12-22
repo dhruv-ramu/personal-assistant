@@ -31,6 +31,15 @@ public struct MacMainView: View {
         @Bindable var nav = nav
         return NavigationSplitView {
             List(selection: $nav.section) {
+                Section("Messages") {
+                    HStack(spacing: 8) {
+                        DellaAvatar(size: 22)
+                        Text("Della")
+                    }
+                    .badge(app.thread.unread)
+                    .tag(MacSection.chat)
+                    .accessibilityIdentifier("sidebar-della")
+                }
                 Section("Plan") { row(.today, badge: counts.map { $0.overdue + $0.dueToday }) }
                 Section("Tasks") {
                     row(.inbox)
@@ -40,7 +49,6 @@ public struct MacMainView: View {
                     row(.completed)
                 }
                 Section("Della") {
-                    row(.chat)
                     row(.memory)
                     row(.people)
                 }
@@ -58,6 +66,7 @@ public struct MacMainView: View {
         }
         .task(id: "\(app.reminders.changeToken)-\(nav.refreshRequested)") { await refreshCounts() }
         .onChange(of: nav.refreshRequested) { Task { await app.reminders.sync(reason: "mac_manual") } }
+        .onChange(of: app.thread.openRequested) { nav.section = .chat }
     }
 
     private func row(_ s: MacSection, badge: Int? = nil) -> some View {
@@ -79,9 +88,9 @@ public struct MacMainView: View {
     }
 
     @ViewBuilder private var detail: some View {
-        switch nav.section ?? .today {
+        switch nav.section ?? .chat {
         case .today: MacTodayView()
-        case .chat: ConversationListView()
+        case .chat: ThreadView()
         case .memory: MemoryView()
         case .people: PeopleView()
         case let s: MacTaskTable(section: s).id(s)

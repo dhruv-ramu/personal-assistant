@@ -25,6 +25,9 @@ final class DellaUITests: XCTestCase {
 
         // Today: deterministic dashboard; nothing connected is claimed.
         XCTAssertTrue(app.tabBars.buttons["Today"].waitForExistence(timeout: 15), "pairing did not complete")
+        // The app opens on the Della thread (Messages-style); the plan is one tab over.
+        snap(app, "02a-thread")
+        app.tabBars.buttons["Today"].tap()
         let attention = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "Needs attention")).firstMatch
         XCTAssertTrue(attention.waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["Only tasks saved in Della are included."].exists)
@@ -98,12 +101,8 @@ final class DellaUITests: XCTestCase {
         for label in ["Cancel", "Close"] where app.buttons[label].exists { app.buttons[label].firstMatch.tap() }
         if app.keyboards.count > 0 { app.typeText("\n") }
 
-        // Chat: conversation list -> new chat -> send -> streamed mock reply -> confirm the proposal
-        app.tabBars.buttons["Chat"].tap()
-        let newChat = app.buttons["New Chat"]
-        XCTAssertTrue(newChat.waitForExistence(timeout: 10))
-        snap(app, "03a-chat-list")
-        newChat.tap()
+        // The one thread: send -> typing -> streamed mock reply -> confirm the proposal
+        app.tabBars.buttons["Della"].tap()
         let composer = app.descendants(matching: .any)["composer"]
         XCTAssertTrue(composer.waitForExistence(timeout: 10))
         composer.tap()

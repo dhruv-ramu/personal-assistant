@@ -108,6 +108,37 @@ def patch_conversation(
         return envelope(svc.serialize_conversation(c, p.scope))
 
 
+@router.get("/thread")
+def thread(p: Auth, ctx: Ctx) -> Any:
+    """The owner's one continuous conversation with Della (created/adopted on first use)."""
+    with transaction(ctx.factory) as s:
+        c = svc.primary_conversation(s, owner_id=p.owner_id, scope=p.scope, now=ctx.clock.now())
+        return envelope(svc.serialize_conversation(c, p.scope))
+
+
+@router.get("/thread/messages")
+def thread_messages(
+    p: Auth,
+    ctx: Ctx,
+    before_seq: int | None = Query(None, ge=1),
+    after_seq: int | None = Query(None, ge=0),
+    limit: int = Query(50, ge=1, le=200),
+) -> Any:
+    with transaction(ctx.factory) as s:
+        rows, cursor = svc.thread_messages(
+            s,
+            owner_id=p.owner_id,
+            scope=p.scope,
+            before_seq=before_seq,
+            after_seq=after_seq,
+            limit=limit,
+        )
+        atts = svc.attachments_by_message(s, [m.id for m in rows], p.scope)
+        return envelope(
+            [svc.serialize_message(m, p.scope, atts.get(m.id)) for m in rows], next_cursor=cursor
+        )
+
+
 @router.get("/conversations/{conversation_id}/messages")
 def conversation_messages(
     conversation_id: uuid.UUID,

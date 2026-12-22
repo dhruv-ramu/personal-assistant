@@ -1,23 +1,84 @@
+import AppKit
 import DellaCore
 import DellaUI
 import SwiftUI
+import UserNotifications
+
+/// Installs the notification delegate at launch so banner taps and inline Reply work even when
+/// the window is closed (Della keeps running in the menu bar).
+final class MacAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        UNUserNotificationCenter.current().delegate = self
+    }
+
+    /// Della is in front: still show the banner (the thread suppresses it while you're reading it).
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification)
+        async -> UNNotificationPresentationOptions {
+        let title = notification.request.content.title
+        let isMessage = NotificationInbox.isMessage(requestId: notification.request.identifier)
+        if !isMessage { await MainActor.run { NotificationInbox.shared.presented(title: title) } }
+        return [.banner, .list, .sound]
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        let action = response.actionIdentifier
+        let requestId = response.notification.request.identifier
+        if NotificationInbox.isMessage(requestId: requestId) {
+            let text = (response as? UNTextInputNotificationResponse)?.userText
+            await NotificationInbox.shared.receiveMessage(actionId: action, requestId: requestId, text: text)
+            if action != NotificationIDs.reply {
+                await MainActor.run {
+                    NSApp.activate()
+                    if !NSApp.windows.contains(where: { $0.isVisible && $0.identifier?.rawValue.hasPrefix("main") == true }) {
+                        NotificationCenter.default.post(name: .dellaOpenMain, object: nil)
+                    }
+                }
+            }
+            return
+        }
+        var info: [String: String] = [:]
+        for (k, v) in response.notification.request.content.userInfo {
+            if let k = k as? String, let v = v as? String { info[k] = v }
+        }
+        let frozen = info
+        await NotificationInbox.shared.receive(actionId: action, requestId: requestId, userInfo: frozen)
+    }
+}
+
+extension Notification.Name {
+    static let dellaOpenMain = Notification.Name("della.openMain")
+}
+
+/// "Reminder alerts on this Mac" (Settings). Copies of the phone's reminders; the Mac never
+/// reports a schedule to the server, so the delivery record stays about the iPhone.
+enum MacPrefs {
+    static let reminderAlertsKey = "della.mac.reminderAlerts"
+    static var reminderAlerts: Bool { UserDefaults.standard.object(forKey: reminderAlertsKey) as? Bool ?? true }
+}
 
 /// Della menu-bar companion for the Mac: today's counts, what needs attention, and quick capture.
 /// Pairs like any device (its own revocable session, Keychain-stored). Reads and writes only
 /// through the same authenticated API; it never opens local files on its own.
 @main
 struct DellaMacApp: App {
+    @NSApplicationDelegateAdaptor(MacAppDelegate.self) private var delegate
     @State private var model: AppModel = {
         #if DEBUG
-        if CommandLine.arguments.contains("-uitest-reset") { try? KeychainCredentialStore().clear() }
+        if CommandLine.arguments.contains("-uitest-reset") {
+            try? KeychainCredentialStore().clear()
+            UserDefaults.standard.removeObject(forKey: "della.thread.tracking")
+        }
         #endif
         let configured = Bundle.main.object(forInfoDictionaryKey: "DellaDefaultServerURL") as? String
         let server = configured.flatMap(URL.init(string:)) ?? URL(string: "http://localhost:8000")!
-        let dir = try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-        // The iPhone is the alert device; the Mac doesn't schedule duplicate notifications.
-        return AppModel(store: KeychainCredentialStore(), defaultServerURL: server, outbox: nil,
-                        notificationCenter: InMemoryNotificationCenter(permission: .denied),
-                        actionQueue: ReminderActionQueue(directory: dir), cache: SyncStore(directory: dir))
+        let dir = try? FileMessageOutbox.defaultDirectory()
+        let center: NotificationCenterClient = MacPrefs.reminderAlerts
+            ? SystemNotificationCenter() : InMemoryNotificationCenter(permission: .denied)
+        return AppModel(store: KeychainCredentialStore(), defaultServerURL: server,
+                        outbox: dir.map { FileMessageOutbox(directory: $0) },
+                        notificationCenter: center,
+                        actionQueue: ReminderActionQueue(directory: dir), cache: SyncStore(directory: dir),
+                        reportsReminderSchedule: false)
     }()
     @State private var nav = MacNav()
     @Environment(\.openWindow) private var openWindow
@@ -27,6 +88,7 @@ struct DellaMacApp: App {
             MacMainView()
                 .environment(model)
                 .environment(nav)
+                .onReceive(NotificationCenter.default.publisher(for: .dellaOpenMain)) { _ in nav.section = .chat }
         }
         .defaultSize(width: 1180, height: 760)
         .commands { DellaCommands(nav: nav) { openWindow(id: "capture") } }
@@ -41,8 +103,13 @@ struct DellaMacApp: App {
             MacSettingsView().environment(model)
         }
 
-        MenuBarExtra("Della", systemImage: "checklist") {
+        MenuBarExtra {
             MacMenuView().environment(model).environment(nav).frame(width: 340)
+                .onReceive(NotificationCenter.default.publisher(for: .dellaOpenMain)) { _ in
+                    openWindow(id: "main"); nav.section = .chat
+                }
+        } label: {
+            Image(systemName: model.thread.unread > 0 ? "message.badge.filled.fill" : "checklist")
         }
         .menuBarExtraStyle(.window)
     }

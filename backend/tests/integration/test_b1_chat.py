@@ -435,7 +435,13 @@ def test_turns_rejected_when_too_many_active(client, device, settings) -> None:
 def test_conversation_list_pagination_and_archive(client, device, factory, settings, clock) -> None:
     ids = []
     for i in range(3):
-        ids.append(turn(client, device, f"conv {i}").json()["data"]["conversation_id"])
+        # Separate chats are created explicitly; a bare turn joins the one continuous thread.
+        conv = client.post(
+            "/v1/chat/conversations",
+            json={"title": f"conv {i}"},
+            headers={**device.headers, "Idempotency-Key": str(uuid.uuid4())},
+        ).json()["data"]["id"]
+        ids.append(turn(client, device, f"conv {i}", conv=conv).json()["data"]["conversation_id"])
         run_worker_once(factory, settings, clock.now, "w")
         clock.advance(timedelta(seconds=1))
     page = client.get("/v1/chat/conversations?limit=2", headers=device.headers).json()

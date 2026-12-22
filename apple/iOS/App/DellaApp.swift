@@ -19,7 +19,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification)
         async -> UNNotificationPresentationOptions {
         let title = notification.request.content.title
-        await MainActor.run { NotificationInbox.shared.presented(title: title) }
+        // Della's messages are only posted when the thread isn't on screen.
+        if !NotificationInbox.isMessage(requestId: notification.request.identifier) {
+            await MainActor.run { NotificationInbox.shared.presented(title: title) }
+        }
         return [.banner, .list, .sound]
     }
 
@@ -27,6 +30,12 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let action = response.actionIdentifier
         let requestId = response.notification.request.identifier
+        if NotificationInbox.isMessage(requestId: requestId) {
+            // Inline Reply sends from the banner, like Messages; a tap opens the thread.
+            let text = (response as? UNTextInputNotificationResponse)?.userText
+            await NotificationInbox.shared.receiveMessage(actionId: action, requestId: requestId, text: text)
+            return
+        }
         var info: [String: String] = [:]
         for (k, v) in response.notification.request.content.userInfo {
             if let k = k as? String, let v = v as? String { info[k] = v }
@@ -77,6 +86,7 @@ struct DellaApp: App {
             try? KeychainCredentialStore().clear()
             UserDefaults.standard.removeObject(forKey: "della.notif.rev")
             UserDefaults.standard.removeObject(forKey: "della.notif.lastSync")
+            UserDefaults.standard.removeObject(forKey: "della.thread.tracking")
             UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
             if let dir = try? FileMessageOutbox.defaultDirectory() {
                 try? FileManager.default.removeItem(at: dir.appendingPathComponent("sync-cache.json"))

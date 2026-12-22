@@ -508,7 +508,17 @@ class Conversation(Base):
     updated_at: Mapped[datetime] = _ts()
     archived_at: Mapped[datetime | None] = _ts(nullable=True)
     version: Mapped[int] = mapped_column(BigInteger, default=1)
-    __table_args__ = (Index("conversations_owner_updated_idx", "owner_id", "updated_at"),)
+    # The owner's one continuous thread with Della (iMessage-style). New turns go here by default.
+    is_primary: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    __table_args__ = (
+        Index("conversations_owner_updated_idx", "owner_id", "updated_at"),
+        Index(
+            "conversations_one_primary_uq",
+            "owner_id",
+            unique=True,
+            postgresql_where=text("is_primary"),
+        ),
+    )
 
 
 class AIRun(Base):

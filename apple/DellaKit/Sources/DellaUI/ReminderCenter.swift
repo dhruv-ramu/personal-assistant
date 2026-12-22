@@ -40,15 +40,19 @@ public final class ReminderCenter {
     private var coordinator: LocalNotificationCoordinator?
     private var api: DellaAPI?
     private let clock: @Sendable () -> Date
+    private let reportsSchedule: Bool
 
     public init(center: NotificationCenterClient, queue: ReminderActionQueue, store: SyncStateStore,
-                cache: SyncStore = SyncStore(directory: nil), clock: @escaping @Sendable () -> Date = { Date() }) {
+                cache: SyncStore = SyncStore(directory: nil), clock: @escaping @Sendable () -> Date = { Date() },
+                reportsSchedule: Bool = true) {
         self.center = center; self.queue = queue; self.store = store; self.cache = cache; self.clock = clock
+        self.reportsSchedule = reportsSchedule
     }
 
     func attach(api: DellaAPI?, homeTimeZone: @escaping @Sendable () -> String) {
         self.api = api
-        coordinator = api.map { LocalNotificationCoordinator(api: $0, center: center, store: store, now: clock, timezone: homeTimeZone) }
+        coordinator = api.map { LocalNotificationCoordinator(api: $0, center: center, store: store, now: clock, timezone: homeTimeZone,
+                                                                 sendsReceipts: reportsSchedule) }
     }
 
     // MARK: derived state
@@ -281,4 +285,37 @@ public final class NotificationInbox {
     }
 
     public func presented(title: String) { target?.foregroundPresented(title: title) }
+
+    // MARK: Della's messages (tap opens the thread; inline Reply sends a message)
+
+    private var thread: ThreadStore?
+    private var app: AppModel?
+    private var bufferedMessages: [(String, String, String?)] = []
+
+    public func attach(thread: ThreadStore, app: AppModel) {
+        self.thread = thread
+        self.app = app
+        let items = bufferedMessages
+        bufferedMessages.removeAll()
+        Task { for (a, r, t) in items { await self.deliverMessage(actionId: a, requestId: r, text: t) } }
+    }
+
+    /// True if this response belongs to a Della message (handled here, not by reminders).
+    nonisolated public static func isMessage(requestId: String) -> Bool { requestId.hasPrefix(NotificationIDs.messagePrefix) }
+
+    public func receiveMessage(actionId: String, requestId: String, text: String?) async {
+        guard thread != nil else { bufferedMessages.append((actionId, requestId, text)); return }
+        await deliverMessage(actionId: actionId, requestId: requestId, text: text)
+    }
+
+    private func deliverMessage(actionId: String, requestId: String, text: String?) async {
+        let key = "\(requestId)|\(actionId)"
+        guard !seen.contains(key), let thread, let app else { return }
+        seen.insert(key)
+        if actionId == NotificationIDs.reply, let text, !text.isEmpty {
+            await thread.reply(text, app)
+        } else {
+            thread.requestOpen()
+        }
+    }
 }

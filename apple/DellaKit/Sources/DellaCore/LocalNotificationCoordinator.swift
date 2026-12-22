@@ -123,11 +123,16 @@ public actor LocalNotificationCoordinator {
     private let now: @Sendable () -> Date
     private let timezone: @Sendable () -> String
     private var inFlight: Task<SyncReport, Never>?
+    /// False on secondary devices (the Mac): they show copies of the alerts but never report a
+    /// schedule, so the server's delivery record stays about the phone.
+    private let sendsReceipts: Bool
 
     public init(api: ScheduleAPI, center: NotificationCenterClient, store: SyncStateStore,
                 now: @escaping @Sendable () -> Date = { Date() },
-                timezone: @escaping @Sendable () -> String = { TimeZone.current.identifier }) {
+                timezone: @escaping @Sendable () -> String = { TimeZone.current.identifier },
+                sendsReceipts: Bool = true) {
         self.api = api; self.center = center; self.store = store; self.now = now; self.timezone = timezone
+        self.sendsReceipts = sendsReceipts
     }
 
     public var appliedRevision: Int? { store.appliedRevision() }
@@ -204,9 +209,9 @@ public actor LocalNotificationCoordinator {
             clientEventId: UUID().uuidString.lowercased(), scheduleRevision: schedule.scheduleRevision,
             permission: permission.rawValue, observedAt: now().formatted(fmt), timezone: timezone(),
             scheduled: confirmed, failed: failed, pendingCount: min(managed.count, 64), nextFireAt: next?.formatted(fmt))
-        let sent = (try? await api.sendReceipt(receipt)) != nil
+        let sent = sendsReceipts ? (try? await api.sendReceipt(receipt)) != nil : false
         store.setAppliedRevision(schedule.scheduleRevision)
-        if sent { store.setLastSync(now()) }
+        if sent || !sendsReceipts { store.setLastSync(now()) }
         let outcome: SyncReport.Outcome = permission.canSchedule ? .applied : .permissionMissing(permission)
         return SyncReport(outcome: outcome, revision: schedule.scheduleRevision, permission: permission,
                           confirmedIds: confirmed, failedIds: failedIds, removedIds: plan.toRemove,
