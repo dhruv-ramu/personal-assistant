@@ -530,6 +530,7 @@ struct TaskEditorView: View {
                 if model.dueMode != .none { repeatSection }
                 if let e = model.error { Section { ErrorBanner(e.userMessage) { Task { await save() } } } }
             }
+            .macGroupedForm()
             .navigationTitle(existing == nil ? "New task" : "Edit task")
             .inlineNavigationTitle()
             .toolbar {

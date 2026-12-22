@@ -46,6 +46,15 @@ struct CardModifier: ViewModifier {
 extension View {
     func card() -> some View { modifier(CardModifier()) }
 
+    /// Grouped form sections on macOS (the iPhone default renders loose label columns on Mac).
+    @ViewBuilder func macGroupedForm() -> some View {
+        #if os(macOS)
+        formStyle(.grouped)
+        #else
+        self
+        #endif
+    }
+
     @ViewBuilder func inlineNavigationTitle() -> some View {
         #if os(iOS)
         navigationBarTitleDisplayMode(.inline)

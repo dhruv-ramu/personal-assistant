@@ -8,15 +8,41 @@ import SwiftUI
 @main
 struct DellaMacApp: App {
     @State private var model: AppModel = {
+        #if DEBUG
+        if CommandLine.arguments.contains("-uitest-reset") { try? KeychainCredentialStore().clear() }
+        #endif
         let configured = Bundle.main.object(forInfoDictionaryKey: "DellaDefaultServerURL") as? String
         let server = configured.flatMap(URL.init(string:)) ?? URL(string: "http://localhost:8000")!
+        let dir = try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+        // The iPhone is the alert device; the Mac doesn't schedule duplicate notifications.
         return AppModel(store: KeychainCredentialStore(), defaultServerURL: server, outbox: nil,
-                        notificationCenter: InMemoryNotificationCenter(permission: .denied))
+                        notificationCenter: InMemoryNotificationCenter(permission: .denied),
+                        actionQueue: ReminderActionQueue(directory: dir), cache: SyncStore(directory: dir))
     }()
+    @State private var nav = MacNav()
+    @Environment(\.openWindow) private var openWindow
 
     var body: some Scene {
+        WindowGroup("Della", id: "main") {
+            MacMainView()
+                .environment(model)
+                .environment(nav)
+        }
+        .defaultSize(width: 1180, height: 760)
+        .commands { DellaCommands(nav: nav) { openWindow(id: "capture") } }
+
+        Window("Quick Capture", id: "capture") {
+            MacQuickCaptureView().environment(model)
+        }
+        .windowResizability(.contentSize)
+        .defaultPosition(.top)
+
+        Settings {
+            MacSettingsView().environment(model)
+        }
+
         MenuBarExtra("Della", systemImage: "checklist") {
-            MacMenuView().environment(model).frame(width: 340)
+            MacMenuView().environment(model).environment(nav).frame(width: 340)
         }
         .menuBarExtraStyle(.window)
     }
@@ -29,6 +55,7 @@ struct MacMenuView: View {
     @State private var newTask = ""
     @State private var saved: String?
     @State private var folder = FolderIndex()
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -48,6 +75,8 @@ struct MacMenuView: View {
         HStack {
             Text("Della").font(.headline)
             Spacer()
+            Button("Open Della") { openWindow(id: "main"); NSApp.activate() }.buttonStyle(.borderless).font(.caption)
+            Button("Capture") { openWindow(id: "capture"); NSApp.activate() }.buttonStyle(.borderless).font(.caption)
             Button { Task { await load() } } label: { Image(systemName: "arrow.clockwise") }
                 .buttonStyle(.borderless).help("Refresh")
         }

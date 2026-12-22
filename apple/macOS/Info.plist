@@ -22,12 +22,16 @@
 	<string>1</string>
 	<key>DellaDefaultServerURL</key>
 	<string>$(DELLA_DEFAULT_SERVER_URL)</string>
-	<key>LSUIElement</key>
-	<true/>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.productivity</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Della shows your next meetings from calendars on this Mac. Events stay on the Mac.</string>
+	<key>NSContactsUsageDescription</key>
+	<string>Della shows upcoming birthdays from your contacts. Contacts stay on this Mac.</string>
 </dict>
 </plist>

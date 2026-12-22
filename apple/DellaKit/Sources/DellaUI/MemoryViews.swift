@@ -249,6 +249,7 @@ struct MemoryEditor: View {
                 }
                 if let error { Section { ErrorBanner(error.userMessage) } }
             }
+            .macGroupedForm()
             .navigationTitle("New memory")
             .inlineNavigationTitle()
             .toolbar {

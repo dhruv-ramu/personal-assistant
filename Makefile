@@ -18,7 +18,7 @@ else
 SWIFT_TEST_FLAGS := -Xswiftc -F -Xswiftc $(CLT_FW) -Xlinker -F -Xlinker $(CLT_FW) -Xlinker -rpath -Xlinker $(CLT_FW) -Xlinker -rpath -Xlinker $(CLT_LIB)
 endif
 
-.PHONY: help setup up down logs migrate bootstrap pairing-code seed test test-backend test-swift lint typecheck demo ios-project ios-build ios-uitest backup-test demo-b1 demo-b2 ios-a11y mac-build backup backup-drill clean
+.PHONY: help setup up down logs migrate bootstrap pairing-code seed test test-backend test-swift lint typecheck demo ios-project ios-build ios-uitest backup-test demo-b1 demo-b2 ios-a11y mac-build mac-install mac-uitest backup backup-drill clean
 
 help:
 	@grep -E '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -105,7 +105,18 @@ ios-a11y: ios-project ## accessibility audit (dark mode, largest text) on the ma
 mac-build: ios-project ## build the macOS menu-bar companion (ad-hoc signed, runs locally)
 	cd apple && xcodebuild -project Della.xcodeproj -scheme DellaMac -destination 'platform=macOS' \
 	  -derivedDataPath $(DERIVED)-mac build -quiet
-	@echo "Open: $(DERIVED)-mac/Build/Products/Debug/DellaMac.app"
+	@echo "Open: $(DERIVED)-mac/Build/Products/Debug/Della.app"
+
+mac-install: ios-project ## build the Mac app (Release, signed to run locally) and install it in /Applications
+	cd apple && xcodebuild -project Della.xcodeproj -scheme DellaMac -configuration Release \
+	  -destination 'platform=macOS' -derivedDataPath $(DERIVED)-mac build -quiet
+	ditto $(DERIVED)-mac/Build/Products/Release/Della.app /Applications/Della.app
+	@echo "Installed /Applications/Della.app"
+
+mac-uitest: ios-project ## pair the Mac app with the local stack and tour the window
+	@CODE=$$($(DC) exec -T api della admin pairing-code | sed -n 's/.*One-time pairing code: \([A-Z0-9-]*\).*/\1/p'); \
+	cd apple && TEST_RUNNER_DELLA_UITEST_CODE=$$CODE xcodebuild -project Della.xcodeproj -scheme DellaMac \
+	  -destination 'platform=macOS' -derivedDataPath $(DERIVED)-mac test -quiet
 
 backup: ## encrypted database backup to backups/ (passphrase file: ~/.della-backup-pass)
 	./scripts/backup_encrypted.sh backup
