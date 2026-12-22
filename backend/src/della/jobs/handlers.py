@@ -68,6 +68,25 @@ def reminder_fire(ctx: JobContext, payload: dict[str, Any]) -> None:
     log.info("reminder job processed", extra={"reminder_id": str(rid), "reason_code": reason})
 
 
+def calendar_sync(ctx: JobContext, payload: dict[str, Any]) -> None:
+    """Google Calendar read sync. External network call: runs on the slow (ai) worker queue."""
+    from della.integrations import google_calendar as gc
+
+    try:
+        account_id = uuid.UUID(str(payload["account_id"]))
+    except (KeyError, ValueError) as exc:
+        raise TerminalError("malformed calendar payload") from exc
+    try:
+        with transaction(ctx.factory) as s:
+            result = gc.sync_account(s, ctx.settings, account_id, ctx.now())
+    except gc.Transient as exc:
+        raise RetryableError(str(exc)) from exc
+    log.info(
+        "calendar sync",
+        extra={"account_id": str(account_id), **{k: str(v) for k, v in result.items()}},
+    )
+
+
 def legacy_chat_respond(ctx: JobContext, payload: dict[str, Any]) -> None:
     """Gate A `chat.respond` jobs still queued at upgrade time: replies now come from ai runs."""
     log.info("legacy chat.respond job ignored (superseded by ai.generate)")
@@ -85,8 +104,9 @@ def get_handlers() -> dict[str, Handler]:
         "ai.generate": generate,
         "artifact.extract_pdf": extract_pdf,
         "transcription.run": run_transcription,
+        "calendar.sync": calendar_sync,
     }
 
 
 # Job kinds that may call slow/paid external services run on the separate ai-worker.
-AI_KINDS = ("ai.generate", "artifact.extract_pdf", "transcription.run")
+AI_KINDS = ("ai.generate", "artifact.extract_pdf", "transcription.run", "calendar.sync")

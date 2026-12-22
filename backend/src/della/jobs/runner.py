@@ -121,11 +121,18 @@ def run_worker_once(
 
 
 def run_scheduler_once(
-    factory: sessionmaker[Session], now: Callable[[], datetime], scheduler_id: str
+    factory: sessionmaker[Session],
+    now: Callable[[], datetime],
+    scheduler_id: str,
+    settings: Settings | None = None,
 ) -> dict[str, int]:
     with transaction(factory) as s:
         reclaimed = queue.reclaim_expired(s, now())
         ratelimit.prune(s, now())
+        if settings is not None:
+            from della.integrations import google_calendar
+
+            google_calendar.enqueue_due_syncs(s, settings, now())
         heartbeat.beat(s, "scheduler", scheduler_id, now(), reclaimed)
     if reclaimed["retry"] or reclaimed["dead"]:
         log.warning("reclaimed expired leases", extra=reclaimed)
@@ -174,7 +181,7 @@ def scheduler_forever(
     log.info("scheduler started", extra={"instance": sid})
     while not stop.is_set():
         try:
-            run_scheduler_once(factory, now, sid)
+            run_scheduler_once(factory, now, sid, settings)
         except Exception:
             log.exception("scheduler loop error")
         stop.wait(settings.scheduler_tick_seconds)

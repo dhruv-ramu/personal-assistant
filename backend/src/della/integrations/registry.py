@@ -18,9 +18,25 @@ PROVIDERS: tuple[tuple[str, str, str, str], ...] = (
 )
 
 
-def integration_statuses(settings: Settings) -> list[dict[str, Any]]:
+def integration_statuses(
+    settings: Settings, live: dict[str, dict[str, Any]] | None = None
+) -> list[dict[str, Any]]:
+    """`live` carries real per-owner connector state (e.g. Google Calendar) when available."""
     out = []
     for key, label, flag, gate in PROVIDERS:
+        if live and key in live:
+            st = live[key]
+            out.append(
+                {
+                    "provider": key,
+                    "label": label,
+                    "status": st["status"],
+                    "connected": st["connected"],
+                    "last_successful_sync_at": st["last_successful_sync_at"],
+                    "available_in": "now" if st["status"] != "not_configured" else gate,
+                }
+            )
+            continue
         enabled = bool(flag) and bool(getattr(settings, flag))
         out.append(
             {

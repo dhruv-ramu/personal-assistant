@@ -197,11 +197,82 @@ class ExternalAccount(Base):
     last_auth_at: Mapped[datetime | None] = _ts(nullable=True)
     last_successful_sync_at: Mapped[datetime | None] = _ts(nullable=True)
     error_code: Mapped[str | None] = mapped_column(String(80))
+    # Gate D: encrypted OAuth tokens (Fernet, key from DELLA_SECRET_KEY), domain, sync stamps.
+    domain_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("security_domains.id"))
+    refresh_token_enc: Mapped[str | None] = mapped_column(Text)
+    access_token_enc: Mapped[str | None] = mapped_column(Text)
+    access_expires_at: Mapped[datetime | None] = _ts(nullable=True)
+    last_attempt_at: Mapped[datetime | None] = _ts(nullable=True)
+    created_at: Mapped[datetime | None] = _ts(nullable=True)
     __table_args__ = (
         CheckConstraint(
             "status IN ('connected','degraded','auth_required','policy_blocked',"
             "'disabled','not_configured')",
             name="external_accounts_status",
+        ),
+        Index(
+            "external_accounts_owner_provider_uq",
+            "owner_id",
+            "provider",
+            unique=True,
+        ),
+    )
+
+
+class OAuthState(Base):
+    """One-time OAuth `state` + PKCE verifier (encrypted), bound to owner/device, 10-minute life."""
+
+    __tablename__ = "oauth_states"
+    state_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    owner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    device_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("devices.id"))
+    provider: Mapped[str] = mapped_column(String(40))
+    domain_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("security_domains.id"))
+    verifier_enc: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = _ts()
+    expires_at: Mapped[datetime] = _ts()
+    used_at: Mapped[datetime | None] = _ts(nullable=True)
+
+
+class CalendarSyncState(Base):
+    __tablename__ = "calendar_sync_state"
+    account_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("external_accounts.id"), primary_key=True
+    )
+    calendar_id: Mapped[str] = mapped_column(String(300), primary_key=True)
+    sync_token: Mapped[str | None] = mapped_column(Text)
+    last_full_sync_at: Mapped[datetime | None] = _ts(nullable=True)
+    last_sync_at: Mapped[datetime | None] = _ts(nullable=True)
+
+
+class CalendarEvent(Base):
+    """Read-only mirror of external calendar events. The provider is authoritative."""
+
+    __tablename__ = "calendar_events"
+    id: Mapped[uuid.UUID] = _id()
+    owner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    domain_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("security_domains.id"))
+    account_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("external_accounts.id"))
+    calendar_id: Mapped[str] = mapped_column(String(300))
+    provider_event_id: Mapped[str] = mapped_column(String(1100))
+    ical_uid: Mapped[str | None] = mapped_column(String(1100))
+    recurring_event_id: Mapped[str | None] = mapped_column(String(1100))
+    status: Mapped[str] = mapped_column(String(20))
+    summary: Mapped[str | None] = mapped_column(Text)
+    location: Mapped[str | None] = mapped_column(Text)
+    start_at: Mapped[datetime | None] = _ts(nullable=True)
+    end_at: Mapped[datetime | None] = _ts(nullable=True)
+    start_date: Mapped[date | None] = mapped_column(Date)
+    end_date: Mapped[date | None] = mapped_column(Date)
+    timezone: Mapped[str | None] = mapped_column(String(64))
+    provider_updated: Mapped[datetime | None] = _ts(nullable=True)
+    etag: Mapped[str | None] = mapped_column(String(200))
+    synced_at: Mapped[datetime] = _ts()
+    __table_args__ = (
+        UniqueConstraint("account_id", "calendar_id", "provider_event_id"),
+        Index("calendar_events_owner_start_idx", "owner_id", "start_at"),
+        CheckConstraint(
+            "(start_at IS NOT NULL) <> (start_date IS NOT NULL)", name="calendar_events_one_start"
         ),
     )
 

@@ -16,7 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from della.config import Settings
-from della.domain.dates import effective_zone, is_overdue, local_time_on, local_today
+from della.domain.dates import effective_zone, is_overdue, local_time_on, local_today, zone
 from della.domain.domains import DomainScope
 from della.domain.tasks import due_of, serialize
 from della.integrations.registry import integration_statuses
@@ -133,11 +133,31 @@ def build_briefing(
     ]
     last_change = max((t.updated_at for t in tasks), default=None)
     # Data sources only (APNs is a channel, not a source). Nothing is connected until real OAuth.
+    from della.integrations import google_calendar as gc
+
+    cal_status = gc.status(session, settings, owner_id, now)
     sources = {
         i["provider"]: "connected" if i["connected"] else "not_connected"
-        for i in integration_statuses(settings)
+        for i in integration_statuses(settings, {gc.PROVIDER: cal_status})
         if i["provider"] != "apns"
     }
+    events: list[dict[str, Any]] = []
+    if cal_status["connected"]:
+        tz = zone(home_tz)
+        start = datetime.combine(day, time(0, 0), tz)
+        end = start + timedelta(days=1)
+        for e in gc.events_between(session, owner_id, scope, start, end, day, day):
+            events.append(
+                {
+                    "id": str(e.id),
+                    "summary": e.summary or "(no title)",
+                    "location": e.location,
+                    "start_at": e.start_at.isoformat() if e.start_at else None,
+                    "end_at": e.end_at.isoformat() if e.end_at else None,
+                    "all_day_date": e.start_date.isoformat() if e.start_date else None,
+                    "source": gc.PROVIDER,
+                }
+            )
     return {
         "date": day.isoformat(),
         "timezone": home_tz,
@@ -156,7 +176,15 @@ def build_briefing(
         "next_7_days": [ser(t) for t in next_week],
         "waiting": [ser(t) for t in waiting],
         "sources": {"della_tasks": "included", **sources},
-        "coverage_note": "Only tasks saved in Della are included.",
+        "coverage_note": "Tasks saved in Della and your connected Google Calendar are included."
+        if cal_status["connected"]
+        else "Only tasks saved in Della are included.",
+        # Present only with connector evidence; includes freshness so stale data is visible.
+        "calendar": {
+            "status": cal_status["status"],
+            "events": events,
+            "last_successful_sync_at": cal_status["last_successful_sync_at"],
+        },
         "last_task_change_at": last_change.isoformat() if last_change else None,
         "notifications": notification_status(
             session, device_id=device_id, owner_id=owner_id, now=now, settings=settings

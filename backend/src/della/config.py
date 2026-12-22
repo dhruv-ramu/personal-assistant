@@ -86,6 +86,15 @@ class Settings(BaseSettings):
     # Ready jobs older than this make the reminder service "degraded".
     reminder_queue_lag_seconds: int = Field(default=120, ge=15)
     google_enabled: bool = False
+    # Gate D: Google Calendar (read-only). Create an OAuth client in your own Google Cloud project;
+    # until client id + secret are set the connector reports `not_configured`.
+    google_client_id: str | None = None
+    google_client_secret: SecretStr | None = None
+    # Must exactly match an authorized redirect URI on the Google OAuth client.
+    google_redirect_uri: str | None = None
+    # Where the browser goes after the callback (the app's URL scheme).
+    google_app_return_url: str = "della://integrations/done"
+    calendar_sync_minutes: int = Field(default=15, ge=5, le=240)
     canvas_enabled: bool = False
     slack_enabled: bool = False
 

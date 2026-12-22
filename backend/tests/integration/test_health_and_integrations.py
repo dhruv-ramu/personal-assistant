@@ -58,8 +58,12 @@ def test_integrations_are_honest(client, device) -> None:
 def test_enabled_flag_without_connector_is_not_connected(client, device, settings) -> None:
     settings.google_enabled = True
     data = client.get("/v1/integrations", headers=device.headers).json()["data"]
+    # Flag-only providers stay "configured_unverified"; Google Calendar is a real connector and
+    # reports not_configured until an OAuth client exists. Neither may claim to be connected.
+    gmail = next(i for i in data if i["provider"] == "gmail")
+    assert gmail["status"] == "configured_unverified" and gmail["connected"] is False
     cal = next(i for i in data if i["provider"] == "google_calendar")
-    assert cal["status"] == "configured_unverified" and cal["connected"] is False
+    assert cal["status"] == "not_configured" and cal["connected"] is False
 
 
 def test_migrations_apply_to_fresh_database(migrated_db) -> None:
