@@ -1,0 +1,228 @@
+# XcodeGen spec. Regenerate the project with:  cd apple && xcodegen generate
+name: Della
+options:
+  bundleIdPrefix: com.example.della   # placeholder: replace with your own reverse-DNS prefix
+  deploymentTarget:
+    iOS: "18.0"
+    macOS: "15.0"
+  createIntermediateGroups: true
+packages:
+  DellaKit:
+    path: DellaKit
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+targets:
+  Della:
+    type: application
+    platform: iOS
+    sources:
+      - path: iOS/App
+      - path: iOS/Shared
+    dependencies:
+      - package: DellaKit
+        product: DellaCore
+      - package: DellaKit
+        product: DellaUI
+      - target: DellaWidgets
+      - target: DellaShare
+    info:
+      path: iOS/App/Info.plist
+      properties:
+        CFBundleDisplayName: Della
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        CFBundleURLTypes:
+          - CFBundleURLName: della-return
+            CFBundleURLSchemes: [della]
+        ITSAppUsesNonExemptEncryption: false
+        NSFaceIDUsageDescription: Della uses Face ID only if you turn on the app lock in Settings.
+        NSCalendarsFullAccessUsageDescription: Della shows your next meetings from calendars on this iPhone on the Today screen. Events stay on the phone.
+        NSContactsUsageDescription: Della shows upcoming birthdays from contacts you share with it. Contacts stay on this phone.
+        NSCameraUsageDescription: Della uses the camera only when you tap Take Photo to attach a picture to a message.
+        BGTaskSchedulerPermittedIdentifiers: [della.refresh]
+        UIBackgroundModes: [fetch]
+        NSMicrophoneUsageDescription: Della records voice notes only while you hold the record screen open. Recordings are sent to your own Della server.
+        NSLocationWhenInUseUsageDescription: Della uses your location only to alert you when you arrive at or leave a place you chose for a task. iOS checks this on the iPhone; your location is never sent to Della's server.
+        NSSupportsLiveActivities: true
+        # Allows http://localhost for the simulator talking to the local dev server only.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        DellaDefaultServerURL: $(DELLA_DEFAULT_SERVER_URL)
+        DellaAppGroup: $(DELLA_APP_GROUP)
+    entitlements:
+      path: iOS/App/Della.entitlements
+      properties:
+        com.apple.security.application-groups: [$(DELLA_APP_GROUP)]
+    configFiles:
+      Debug: Signing.xcconfig
+      Release: Signing.xcconfig
+    settings:
+      base:
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: NO
+        DELLA_DEFAULT_SERVER_URL: http://localhost:8000
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+      configs:
+        Release:
+          DELLA_DEFAULT_SERVER_URL: https://della.example.com
+  DellaWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: iOS/Widgets
+      - path: iOS/Shared
+    info:
+      path: iOS/Widgets/Info.plist
+      properties:
+        CFBundleDisplayName: Della Widgets
+        DellaAppGroup: $(DELLA_APP_GROUP)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: iOS/Widgets/DellaWidgets.entitlements
+      properties:
+        com.apple.security.application-groups: [$(DELLA_APP_GROUP)]
+    configFiles:
+      Debug: Signing.xcconfig
+      Release: Signing.xcconfig
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(DELLA_BUNDLE_ID).widgets
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: NO
+        SKIP_INSTALL: YES
+  DellaShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: iOS/Share
+    info:
+      path: iOS/Share/Info.plist
+      properties:
+        CFBundleDisplayName: Della
+        DellaAppGroup: $(DELLA_APP_GROUP)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsText: true
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsImageWithMaxCount: 4
+              NSExtensionActivationSupportsFileWithMaxCount: 1
+    entitlements:
+      path: iOS/Share/DellaShare.entitlements
+      properties:
+        com.apple.security.application-groups: [$(DELLA_APP_GROUP)]
+    configFiles:
+      Debug: Signing.xcconfig
+      Release: Signing.xcconfig
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(DELLA_BUNDLE_ID).share
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: NO
+        SKIP_INSTALL: YES
+  DellaMac:
+    type: application
+    platform: macOS
+    sources:
+      - path: macOS
+    dependencies:
+      - package: DellaKit
+        product: DellaCore
+      - package: DellaKit
+        product: DellaUI
+    info:
+      path: macOS/Info.plist
+      properties:
+        CFBundleDisplayName: Della
+        LSApplicationCategoryType: public.app-category.productivity
+        NSCalendarsFullAccessUsageDescription: Della shows your next meetings from calendars on this Mac. Events stay on the Mac.
+        NSContactsUsageDescription: Della shows upcoming birthdays from your contacts. Contacts stay on this Mac.
+        DellaDefaultServerURL: $(DELLA_DEFAULT_SERVER_URL)
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        # Services menu: selected text in any app -> Della.
+        NSServices:
+          - NSMenuItem: {default: Send to Della}
+            NSMessage: sendToDella
+            NSPortName: Della
+            NSSendTypes: [public.utf8-plain-text, NSStringPboardType]
+          - NSMenuItem: {default: Add as Della Task}
+            NSMessage: addDellaTask
+            NSPortName: Della
+            NSSendTypes: [public.utf8-plain-text, NSStringPboardType]
+    entitlements:
+      path: macOS/DellaMac.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.network.client: true
+        com.apple.security.files.user-selected.read-only: true
+        com.apple.security.files.bookmarks.app-scope: true
+        com.apple.security.personal-information.calendars: true
+        com.apple.security.personal-information.addressbook: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(DELLA_BUNDLE_ID).mac
+        PRODUCT_NAME: Della
+        GENERATE_INFOPLIST_FILE: NO
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        DELLA_DEFAULT_SERVER_URL: http://localhost:8000
+        CODE_SIGN_IDENTITY: $(DELLA_MAC_SIGN_IDENTITY)
+        CODE_SIGN_STYLE: Manual
+        DEVELOPMENT_TEAM: $(DELLA_MAC_TEAM)
+    configFiles:
+      Debug: Signing.xcconfig
+      Release: Signing.xcconfig
+  DellaMacUITests:
+    type: bundle.ui-testing
+    platform: macOS
+    sources:
+      - path: macOSUITests
+    dependencies:
+      - target: DellaMac
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(DELLA_BUNDLE_ID).macuitests
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGN_IDENTITY: $(DELLA_MAC_SIGN_IDENTITY)
+        CODE_SIGN_STYLE: Manual
+        DEVELOPMENT_TEAM: $(DELLA_MAC_TEAM)
+    configFiles:
+      Debug: Signing.xcconfig
+      Release: Signing.xcconfig
+  DellaUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: iOS/UITests
+    dependencies:
+      - target: Della
+    configFiles:
+      Debug: Signing.xcconfig
+      Release: Signing.xcconfig
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(DELLA_BUNDLE_ID).uitests
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  DellaMac:
+    build:
+      targets:
+        DellaMac: all
+        DellaMacUITests: [test]
+    test:
+      targets: [DellaMacUITests]
+  Della:
+    build:
+      targets:
+        Della: all
+        DellaUITests: [test]
+    test:
+      # Pass the code with TEST_RUNNER_DELLA_UITEST_CODE=<code> xcodebuild test ...
+      targets: [DellaUITests]

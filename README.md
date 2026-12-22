@@ -1,65 +1,93 @@
 # Della
 
-Della is a single-owner personal assistant you text from your phone's ordinary Messages app. Named after Della Street, Perry Mason's secretary in Erle Stanley Gardner's novels, she remembers tasks, sends reminders, checks whether you finished things, reads and edits Google Calendar, and places wake-up calls. The extension adds an opt-in second brain (where things are, promises, waiting-for, decisions, handoffs), planning help, and owner-requested accountability with a browser companion. Della runs entirely on Cloudflare (Workers, D1, Queues, Cron), so it keeps working when every personal device is off.
+A single-owner personal assistant: a native SwiftUI iPhone app, backed by a small always-on
+FastAPI + PostgreSQL server with a durable reminder engine. You message Della like a person;
+deterministic, tested code (not the language model) persists, schedules and audits everything.
 
-**Status:** implemented and tested end to end against simulated providers. Live SMS is blocked on a real provider-eligibility question (see [docs/PROVIDER_ELIGIBILITY.md](docs/PROVIDER_ELIGIBILITY.md)). No live provider has been exercised. Nothing is deployed.
+**Status: Gate B2 code complete.** Tasks with date-only/timed deadlines and reminder templates,
+real **local iPhone notifications** (Acknowledge / Snooze 15m / Open Task, offline-safe), a Today
+dashboard, plus Gate B1 chat (streamed replies, photo/PDF/voice notes) and Gate A foundations.
+Replies come from a clearly-labelled **mock model** until you add an AI key on the server
+([`docs/ai_provider_setup.md`](docs/ai_provider_setup.md)); no live provider has been called yet.
+Remote push (APNs) and integrations are not connected. Tested in the simulator; the physical
+iPhone checklist is in [`docs/SETUP_HUMAN_ONLY_PROMPT_3.md`](docs/SETUP_HUMAN_ONLY_PROMPT_3.md).
+What needs keys next: [`PROMPT_4_CLAUDE_CODE.md`](PROMPT_4_CLAUDE_CODE.md). See
+[`docs/plan.md`](docs/plan.md) and [`docs/build_report.md`](docs/build_report.md).
 
-## Quick start (local, no accounts needed)
+| Document | Purpose |
+|---|---|
+| [`DELLA_01_HUMAN_BLUEPRINT.md`](DELLA_01_HUMAN_BLUEPRINT.md) | What Della is for, and why |
+| [`DELLA_02_AI_ENGINEERING_SPEC.md`](DELLA_02_AI_ENGINEERING_SPEC.md) | Authoritative technical spec |
+| [`PROMPT_1_CLAUDE_CODE.md`](PROMPT_1_CLAUDE_CODE.md) | Gate A build instructions |
+| [`docs/`](docs/) | architecture, API, threat model, ADRs, setup, traceability |
 
-Requirements: Node 22.12+ (see `.nvmrc`), npm 10+.
+## Requirements
+macOS (Apple silicon), Docker Desktop, [uv](https://docs.astral.sh/uv/) (`brew install uv`),
+XcodeGen (`brew install xcodegen`), Xcode for the iOS app. No accounts or API keys needed.
 
+## Quick start
 ```sh
-npm ci
-node scripts/bootstrap-dev-vars.mjs   # creates .dev.vars with generated local secrets (git-ignored)
-npm run db:migrate:local
-npm run demo                          # runs the 17 end-to-end acceptance scenarios and writes docs/ACCEPTANCE_RESULTS.md
-npm run demo:extension                # integrated memory + accountability demo (prints a transcript)
-npm run dev                           # http://localhost:8787/admin
+make setup              # backend deps (Python 3.13 via uv) + Swift packages
+make up                 # db, migrate, api, worker, scheduler — bound to 127.0.0.1 only
+curl -s localhost:8000/health/ready
+# {"status":"ok","checks":{"database":"ok","migrations":"ok"}}
+
+make bootstrap          # creates the single owner, prints a one-time code (10 min, single use)
+make seed               # optional: synthetic [Sample] tasks
+make demo               # Gate A demo (pair, task, chat, restart, mock reminder)
+./scripts/demo_gate_b1.sh  # Gate B1 demo (streamed chat, PDF pages, uploads, transcription)
+./scripts/demo_gate_b2.sh  # Gate B2 demo (reminders, device schedule/receipt, ack/snooze, complete)
 ```
 
-Sign in with the `ADMIN_BOOTSTRAP_SECRET` value from `.dev.vars`, open **Calendar** and click **Connect simulated calendar**, then use **Simulator** to text Della as the owner. For example:
-
-- `Remind me tomorrow at 5 PM to finish the application, and ask at 8 PM if I have done it.`
-- `Add badminton Tuesday from 7 PM to 9 PM.`
-- `Call me at 7 AM on weekdays and retry once if I miss it.`
-- `enable memory`, then `I put my passport in the blue folder in the bottom drawer of my desk.` and `Where is my passport?`
-- `enable accountability`, then `hold me accountable for the report from 9 AM to 10:30 AM, photo at start, progress halfway`
-
-Use the simulator's clock buttons (+1m, +1h, +1d) to move time. Each press runs the scheduler and processes due jobs. `wrangler dev` does not fire Cron on its own. Trigger it manually with `curl "http://localhost:8787/cdn-cgi/local/scheduled"` or the **Run scheduler tick** button.
-
-## Checks
-
+### Run the iPhone app (simulator)
 ```sh
-npm run check        # lint, typecheck, migrations/config validation, unit+integration, acceptance, bundle dry runs
-npm run test:e2e     # Playwright admin flows (after: npx playwright install chromium)
-npm run doctor       # local readiness; --env staging|production for deployments
+make ios-build          # regenerates apple/Della.xcodeproj and compiles (unsigned)
+open apple/Della.xcodeproj
+```
+Choose an iPhone simulator and Run. On the pairing screen keep `http://localhost:8000`,
+run `make pairing-code` and enter the code. (Install a simulator runtime first if Xcode has none:
+`xcodebuild -downloadPlatform iOS`.) A physical iPhone needs signing and a secure route to your
+server — see [`docs/SETUP_HUMAN_ONLY.md`](docs/SETUP_HUMAN_ONLY.md).
+
+### Try it with curl
+```sh
+make pairing-code                                   # copy the code, e.g. ABCD-EFGH
+CH=$(curl -s -XPOST localhost:8000/v1/auth/pair/start -H 'Content-Type: application/json' \
+  -d '{"platform":"cli","device_name":"curl"}' | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["challenge_id"])')
+curl -s -XPOST localhost:8000/v1/auth/pair/complete -H 'Content-Type: application/json' \
+  -d "{\"challenge_id\":\"$CH\",\"code\":\"ABCDEFGH\"}"          # → access_token, refresh_token
+curl -s localhost:8000/v1/tasks -H "Authorization: Bearer $ACCESS"
+```
+Full endpoint list: [`docs/api.md`](docs/api.md).
+
+## Tests and checks
+```sh
+make test        # backend pytest on an isolated della_test DB + Swift package tests
+make lint typecheck
+make ios-build   # iOS simulator + device compile
+make backup-test # dump → restore → row-count comparison
+```
+Live Swift client ↔ local server test (opt-in):
+`DELLA_E2E_CODE=<fresh code> make test-swift`.
+
+## Layout
+```
+backend/            Python package `della` (api, worker, scheduler, admin CLI), Alembic migrations, tests
+apple/DellaKit/     Swift package: DellaCore (API client, Keychain, outbox) + DellaUI (screens)
+apple/iOS/App/      iOS app entry point; apple/project.yml generates the Xcode project
+infra/              Docker Compose (base, dev, prod overlays), Caddyfiles
+scripts/            demo and backup smoke test
+docs/               architecture, api, threat model, decisions, plan, build report
 ```
 
-## Documentation
+## Troubleshooting
+- **`/health/ready` 503 with `migrations: pending`** → `make migrate`.
+- **`/health/worker` 503** → a component stopped ticking: `make logs`, then `docker compose -f infra/compose.yaml ps`.
+- **Pairing says "Too many attempts"** → wait 15 minutes, then generate a new code (`make pairing-code`).
+- **App shows "This device was signed out"** → the device was revoked or a refresh token was replayed; pair again.
+- **`swift test` can't find `Testing`** → use `make test-swift` (it selects Xcode or the CLT paths).
+- **Port 5433/8000 in use** → edit `infra/compose.dev.yaml` (keep the `127.0.0.1:` prefix).
 
-| Doc | Contents |
-| --- | --- |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Design, event flow, data model, scheduling and failure semantics, DST policy, deviations |
-| [docs/SETUP.md](docs/SETUP.md) | Full setup: Cloudflare, Twilio, Google, OpenAI, staging, live enablement, consolidated external checklist |
-| [docs/PROVIDER_ELIGIBILITY.md](docs/PROVIDER_ELIGIBILITY.md) | The SMS eligibility dependency and the exact question to send a provider |
-| [docs/RUNBOOK.md](docs/RUNBOOK.md) | Operations: pause, unknown effects, retries, secrets rotation, OAuth recovery, backup/restore, teardown |
-| [docs/SECURITY.md](docs/SECURITY.md) | Route policy, auth, encryption, retention, SMS threat model, key rotation |
-| [docs/COSTS.md](docs/COSTS.md) | Dated prices, quotas, and a cost worksheet |
-| [docs/TESTING.md](docs/TESTING.md) | Test layout, what's mocked, coverage of the specification's test list |
-| [docs/ACCEPTANCE_RESULTS.md](docs/ACCEPTANCE_RESULTS.md) | Generated transcripts/evidence from the acceptance run |
-| [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) | Checklist with evidence, limitations, next steps |
-| [docs/DELLA_EXTENSION_STATUS.md](docs/DELLA_EXTENSION_STATUS.md) | Extension checklist: actual results, gaps, external blockers |
-| [docs/DELLA_EXTENSION_ARCHITECTURE.md](docs/DELLA_EXTENSION_ARCHITECTURE.md) | Extension modules, flow, jobs, routes, bindings, migration/rollback |
-| [docs/DELLA_MEMORY_MODEL.md](docs/DELLA_MEMORY_MODEL.md) | Records, locations, extraction validation, retrieval/grounding, deletion |
-| [docs/DELLA_ACCOUNTABILITY.md](docs/DELLA_ACCOUNTABILITY.md) | Sessions, checkpoints, routines, shared call cap, evidence labels, limits |
-| [docs/DELLA_BROWSER_SETUP.md](docs/DELLA_BROWSER_SETUP.md) | Build, install (Firefox/Chromium), pairing, protocol, tested targets |
-| [docs/DELLA_PRIVACY_RETENTION.md](docs/DELLA_PRIVACY_RETENTION.md) | Consents, retention table, who can read what, media, deletion, restore |
-| [docs/DELLA_EXTENSION_ACCEPTANCE_RESULTS.md](docs/DELLA_EXTENSION_ACCEPTANCE_RESULTS.md) | Generated X1–X27 transcripts/evidence |
-
-## Important limits
-
-- Scheduling is minute-scale (Cron every minute plus provider/carrier delay), not exact-second.
-- Wake-up calls are best effort. Keep your phone's native alarm as the dependable backup.
-- Calendar changes are polled every 5 minutes, so edits can take about 5 minutes to be reflected in heads-ups.
-- Application budgets cap what Della initiates; they are not a provider billing cap.
-- Accountability check-ins, photos, and browser clicks are observations of what you answered, never proof of work or wakefulness.
+## Ground rules
+No secrets in Git or chat; the server runs only in the cloud or on loopback (never as a server on
+UCSD ResNet); nothing claims "connected", "sent" or "delivered" without proof. See `CLAUDE.md`.

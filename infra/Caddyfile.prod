@@ -1,0 +1,23 @@
+# Production: automatic HTTPS for the API host. Only /health/* and /v1/* are proxied.
+{$DELLA_DOMAIN} {
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		-Server
+	}
+	@api path /v1/* /health/*
+	handle @api {
+		# flush_interval -1: stream SSE chat events immediately instead of buffering them.
+		reverse_proxy api:8000 {
+			flush_interval -1
+		}
+	}
+	request_body {
+		max_size 26MB
+	}
+	handle {
+		respond 404
+	}
+}

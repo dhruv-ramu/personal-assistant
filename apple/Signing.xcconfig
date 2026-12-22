@@ -1,0 +1,13 @@
+// Committed defaults. Personal signing values go in Local.xcconfig (git-ignored), e.g.:
+//   DEVELOPMENT_TEAM = ABCDE12345
+//   DELLA_BUNDLE_ID = com.yourname.della
+DELLA_BUNDLE_ID = com.example.della.ios
+CODE_SIGN_STYLE = Automatic
+// Mac app: ad-hoc by default. A stable identity keeps keychain "Always Allow" across rebuilds;
+// set in Local.xcconfig: DELLA_MAC_SIGN_IDENTITY = Apple Development / DELLA_MAC_TEAM = $(DEVELOPMENT_TEAM)
+DELLA_MAC_SIGN_IDENTITY = -
+DELLA_MAC_TEAM =
+#include? "Local.xcconfig"
+PRODUCT_BUNDLE_IDENTIFIER = $(DELLA_BUNDLE_ID)
+// Shared container for the widget snapshot (app + widget extension).
+DELLA_APP_GROUP = group.$(DELLA_BUNDLE_ID)

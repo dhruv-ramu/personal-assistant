@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>della.refresh</string>
+	</array>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>$(DEVELOPMENT_LANGUAGE)</string>
+	<key>CFBundleDisplayName</key>
+	<string>Della</string>
+	<key>CFBundleExecutable</key>
+	<string>$(EXECUTABLE_NAME)</string>
+	<key>CFBundleIdentifier</key>
+	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>$(PRODUCT_NAME)</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>1.0</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>della-return</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>della</string>
+			</array>
+		</dict>
+	</array>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+	<key>DellaAppGroup</key>
+	<string>$(DELLA_APP_GROUP)</string>
+	<key>DellaDefaultServerURL</key>
+	<string>$(DELLA_DEFAULT_SERVER_URL)</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Della shows your next meetings from calendars on this iPhone on the Today screen. Events stay on the phone.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Della uses the camera only when you tap Take Photo to attach a picture to a message.</string>
+	<key>NSContactsUsageDescription</key>
+	<string>Della shows upcoming birthdays from contacts you share with it. Contacts stay on this phone.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Della uses Face ID only if you turn on the app lock in Settings.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Della uses your location only to alert you when you arrive at or leave a place you chose for a task. iOS checks this on the iPhone; your location is never sent to Della's server.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Della records voice notes only while you hold the record screen open. Recordings are sent to your own Della server.</string>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>fetch</string>
+	</array>
+	<key>UILaunchScreen</key>
+	<dict/>
+	<key>UISupportedInterfaceOrientations</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+	</array>
+</dict>
+</plist>
