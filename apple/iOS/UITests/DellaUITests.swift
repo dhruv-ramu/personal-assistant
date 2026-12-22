@@ -60,7 +60,7 @@ final class DellaUITests: XCTestCase {
         let scheduled = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "Scheduled for about 2 min")).firstMatch
         XCTAssertTrue(scheduled.waitForExistence(timeout: 10), "iOS did not accept the test notification")
         let remote = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Remote push (APNs), Not configured")).firstMatch
-        if !remote.exists { app.swipeUp() }
+        for _ in 0..<5 where !remote.exists { app.swipeUp() }
         XCTAssertTrue(remote.waitForExistence(timeout: 5))  // remote push is honestly not configured
         snap(app, "11-notifications-enabled")
         app.navigationBars.buttons.element(boundBy: 0).tap()

@@ -185,6 +185,15 @@ public struct NotificationPrefsDTO: Decodable, Sendable, Equatable {
     public let escalationEnabled: Bool
     public let morningCheckin: CheckIn
     public let eveningReview: CheckIn
+    /// Messages Della posts in the thread on its own (optional: older servers omit it).
+    public struct Thread: Decodable, Sendable, Equatable {
+        public let briefEnabled: Bool
+        public let briefTime: String
+        public let wrapEnabled: Bool
+        public let wrapTime: String
+        public let nudgesEnabled: Bool
+    }
+    public let thread: Thread?
     public let scheduleRevision: Int
     public let version: Int
 }
@@ -203,6 +212,11 @@ public struct NotificationPrefsPatch: Encodable, Sendable, Equatable {
     public var morningCheckinTime: String?
     public var eveningReviewEnabled: Bool?
     public var eveningReviewTime: String?
+    public var threadBriefEnabled: Bool?
+    public var threadBriefTime: String?
+    public var threadWrapEnabled: Bool?
+    public var threadWrapTime: String?
+    public var threadNudgesEnabled: Bool?
     public init() {}
 }
 

@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any, Literal
 
-from sqlalchemy import Select, and_, or_, select
+from sqlalchemy import DateTime, Select, and_, case, cast, func, literal, or_, select
 from sqlalchemy.orm import Session
 
 from della.audit import log as audit
@@ -557,37 +557,60 @@ def list_tasks(
                 and_(Task.due_kind == "date", Task.due_date > today),
             )
         )
+    # Deadline order across *all* pages (keyset on the sort key, not created_at): the instant a
+    # task is due (date-only = end of that local day in its zone), undated last, then higher
+    # priority first, then id. The same key orders the SQL and encodes the cursor.
+    inst = _deadline_expr(home_tz)
+    negp = -Task.priority
     if cursor:
         try:
-            ts_s, id_s = base64.urlsafe_b64decode(cursor.encode()).decode().split("|", 1)
-            c_ts, c_id = datetime.fromisoformat(ts_s), uuid.UUID(id_s)
+            tag, ts_s, p_s, id_s = base64.urlsafe_b64decode(cursor.encode()).decode().split("|")
+            if tag != "d1":
+                raise ValueError(tag)
+            c_ts, c_p, c_id = datetime.fromisoformat(ts_s), int(p_s), uuid.UUID(id_s)
         except (ValueError, UnicodeDecodeError) as exc:
             raise ValidationFailed("Invalid cursor.", code="invalid_cursor") from exc
         stmt = stmt.where(
-            or_(Task.created_at < c_ts, and_(Task.created_at == c_ts, Task.id < c_id))
+            or_(
+                inst > c_ts,
+                and_(inst == c_ts, negp > c_p),
+                and_(inst == c_ts, negp == c_p, Task.id > c_id),
+            )
         )
-    rows = list(
-        session.scalars(stmt.order_by(Task.created_at.desc(), Task.id.desc()).limit(limit + 1))
-    )
+    rows = list(session.scalars(stmt.order_by(inst, negp, Task.id).limit(limit + 1)))
     next_cursor = None
     if len(rows) > limit:
         rows = rows[:limit]
         last = rows[-1]
+        key = _deadline_value(last, home_tz)
         next_cursor = base64.urlsafe_b64encode(
-            f"{last.created_at.isoformat()}|{last.id}".encode()
+            f"d1|{key.isoformat()}|{-last.priority}|{last.id}".encode()
         ).decode()
-    rows.sort(key=lambda t: _sort_key(t, home_tz))
     return rows, next_cursor
 
 
-def _sort_key(task: Task, home_tz: str) -> tuple[int, str, int]:
-    """Deadline order: dated tasks first (by local date/instant), then undated, priority desc."""
+_UNDATED = datetime(9999, 12, 31, 23, 59, 59, tzinfo=UTC)
+_END_OF_DAY = timedelta(hours=23, minutes=59, seconds=59)
+
+
+def _deadline_expr(home_tz: str) -> Any:
+    """SQL twin of `_deadline_value`."""
+    day_end = func.timezone(
+        func.coalesce(Task.due_timezone, home_tz), cast(Task.due_date, DateTime) + _END_OF_DAY
+    )
+    return case(
+        (and_(Task.due_kind == "datetime", Task.due_at.is_not(None)), Task.due_at),
+        (and_(Task.due_kind == "date", Task.due_date.is_not(None)), day_end),
+        else_=literal(_UNDATED, DateTime(timezone=True)),
+    )
+
+
+def _deadline_value(task: Task, home_tz: str) -> datetime:
     if task.due_kind == "datetime" and task.due_at is not None:
-        return (0, task.due_at.astimezone(UTC).isoformat(), -task.priority)
+        return task.due_at
     if task.due_kind == "date" and task.due_date is not None:
-        end_of_day = local_time_on(task.due_date, time(23, 59, 59), task.due_timezone or home_tz)
-        return (0, end_of_day.isoformat(), -task.priority)
-    return (1, "", -task.priority)
+        return local_time_on(task.due_date, time(23, 59, 59), task.due_timezone or home_tz)
+    return _UNDATED
 
 
 def history(session: Session, task_id: uuid.UUID) -> list[dict[str, Any]]:

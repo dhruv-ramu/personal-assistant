@@ -311,6 +311,14 @@ def _prefs_json(prefs: NotificationPreferences, home_tz: str) -> dict[str, Any]:
             "time": prefs.evening_review_time,
             "available": True,
         },
+        # Messages Della posts in the thread on its own (rule-written; no AI cost).
+        "thread": {
+            "brief_enabled": prefs.thread_brief_enabled,
+            "brief_time": prefs.thread_brief_time,
+            "wrap_enabled": prefs.thread_wrap_enabled,
+            "wrap_time": prefs.thread_wrap_time,
+            "nudges_enabled": prefs.thread_nudges_enabled,
+        },
         "schedule_revision": prefs.schedule_revision,
         "version": prefs.version,
         "os_focus_note": "iOS Focus and notification settings on the phone always take priority.",

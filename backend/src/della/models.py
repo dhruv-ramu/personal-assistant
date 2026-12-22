@@ -864,6 +864,22 @@ class NotificationPreferences(Base):
     morning_checkin_time: Mapped[str] = mapped_column(String(5), default="08:30")
     evening_review_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     evening_review_time: Mapped[str] = mapped_column(String(5), default="20:30")
+    # Della writes first (ADR-0007): rule-written messages in the thread. No model calls.
+    thread_brief_enabled: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=text("true")
+    )
+    thread_brief_time: Mapped[str] = mapped_column(
+        String(5), default="08:00", server_default="08:00"
+    )
+    thread_wrap_enabled: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false")
+    )
+    thread_wrap_time: Mapped[str] = mapped_column(
+        String(5), default="20:00", server_default="20:00"
+    )
+    thread_nudges_enabled: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=text("true")
+    )
     schedule_revision: Mapped[int] = mapped_column(BigInteger, default=0)
     version: Mapped[int] = mapped_column(Integer, default=1)
     updated_at: Mapped[datetime] = _ts()
@@ -904,6 +920,25 @@ class ChangeLog(Base):
     __table_args__ = (
         CheckConstraint("op IN ('upsert','delete')", name="change_log_op"),
         Index("change_log_owner_seq_idx", "owner_id", "seq"),
+    )
+
+
+class ProactivePost(Base):
+    """One row per message Della posted on its own (brief, wrap-up, nudge). The unique key makes
+    every post happen at most once, even if the scheduler runs twice or restarts mid-tick."""
+
+    __tablename__ = "proactive_posts"
+    id: Mapped[uuid.UUID] = _id()
+    owner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    kind: Mapped[str] = mapped_column(String(20))
+    key: Mapped[str] = mapped_column(String(160))
+    local_date: Mapped[date] = mapped_column(Date)
+    message_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("messages.id"))
+    created_at: Mapped[datetime] = _ts()
+    __table_args__ = (
+        UniqueConstraint("owner_id", "key", name="proactive_posts_owner_key_uq"),
+        CheckConstraint("kind IN ('brief','wrap','nudge')", name="proactive_posts_kind"),
+        Index("proactive_posts_owner_date_idx", "owner_id", "local_date"),
     )
 
 

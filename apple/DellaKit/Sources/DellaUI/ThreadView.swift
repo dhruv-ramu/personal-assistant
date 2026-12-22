@@ -579,7 +579,10 @@ struct MessageRow: View {
         case "cancelled":
             Text("Stopped").font(.caption2).foregroundStyle(.secondary).padding(.horizontal, 4)
         default:
-            if delivered {
+            if !outgoing && message.modelProvider == "della.rules" && tail {
+                Text("Automatic · from your tasks").font(.caption).foregroundStyle(.secondary).padding(.horizontal, 4)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if delivered {
                 Text("Delivered").font(.caption2.weight(.medium)).foregroundStyle(.secondary).padding(.trailing, 4)
             } else if !outgoing && message.isMock && tail && !generating {
                 Text("Mock model").font(.caption).foregroundStyle(.secondary).padding(.horizontal, 4)

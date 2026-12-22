@@ -138,6 +138,25 @@ struct NotificationSettingsView: View {
                 } header: { Text("Daily check-ins") } footer: {
                     Text("Off unless you turn them on. A check-in only opens your plan or review; it never changes tasks by itself.")
                 }
+                if let t = prefs.thread {
+                    Section {
+                        Toggle("Morning brief", isOn: boolBinding(t.briefEnabled) { p, v in p.threadBriefEnabled = v })
+                        if t.briefEnabled {
+                            DatePicker("Time", selection: timeBinding(t.briefTime) { p, v in p.threadBriefTime = v },
+                                       displayedComponents: .hourAndMinute)
+                                .environment(\.timeZone, app.homeTimeZone)
+                        }
+                        Toggle("Evening wrap-up", isOn: boolBinding(t.wrapEnabled) { p, v in p.threadWrapEnabled = v })
+                        if t.wrapEnabled {
+                            DatePicker("Time", selection: timeBinding(t.wrapTime) { p, v in p.threadWrapTime = v },
+                                       displayedComponents: .hourAndMinute)
+                                .environment(\.timeZone, app.homeTimeZone)
+                        }
+                        Toggle("Overdue nudges", isOn: boolBinding(t.nudgesEnabled) { p, v in p.threadNudgesEnabled = v })
+                    } header: { Text("Messages from Della") } footer: {
+                        Text("Della writes these in your conversation from your tasks. No AI is used and nothing changes until you reply. At most 3 nudges a day; quiet hours are respected.")
+                    }
+                }
             } else if let e = model.error {
                 Section { ErrorBanner(e.userMessage) { Task { await model.load(app) } } }
             } else {

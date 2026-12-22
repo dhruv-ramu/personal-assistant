@@ -112,3 +112,14 @@ tables match), AI cost alarm. Migrations 0009-0011. Final: 231 backend tests, 47
 simulator UI tour and accessibility audit pass (fixed a clipped chat title at the largest text
 size), signed iPhone build installed, Docker rebuilt with the new dependency. Live AI spend to date
 $0.115.
+
+## Mac app, one thread, "Della writes first" — 2026-12-22 (evening)
+Built: full Mac app (sidebar, task table + inspector, Today, Quick Capture, icon), one continuous
+iMessage-style thread (migration 0012, ADR-0006) with reply banners, inline Reply and badges,
+proactive brief/wrap-up/nudges (migration 0013, ADR-0007), on-device contacts duplicate review,
+deadline-ordered task paging, fault-injection tests, CI fixes (Swift 6 data-race errors on the
+runner's older compiler; newest Xcode; timeouts). Results: 247 backend tests, 55 Swift tests,
+ruff + mypy clean, iOS simulator tour and accessibility audit pass, Mac UI test passed earlier in
+the session (later runs blocked on a Touch ID automation prompt only the owner can approve).
+GitHub CI: backend passes; the Swift job could not get a macOS runner (GitHub capacity), so the
+compile fix is not yet confirmed on CI. Live AI spend to date $0.16.

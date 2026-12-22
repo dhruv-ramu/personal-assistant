@@ -150,6 +150,37 @@ def primary_conversation(
     return c
 
 
+def post_assistant_message(
+    session: Session,
+    *,
+    owner_id: uuid.UUID,
+    scope: DomainScope,
+    body: str,
+    provider: str,
+    now: datetime,
+) -> Message:
+    """A finished message from Della in the owner's thread that is not a reply to a turn (e.g.
+    the morning brief). Written complete; no run, no model call, no proposal."""
+    conv = primary_conversation(session, owner_id=owner_id, scope=scope, now=now)
+    m = Message(
+        owner_id=owner_id,
+        domain_id=conv.domain_id,
+        conversation_id=conv.id,
+        role="assistant",
+        body=body,
+        status="completed",
+        model_provider=provider,
+        is_mock=False,
+        created_at=now,
+        updated_at=now,
+    )
+    session.add(m)
+    conv.updated_at = now
+    conv.last_message_preview = body[:200]
+    session.flush()
+    return m
+
+
 def thread_messages(
     session: Session,
     *,

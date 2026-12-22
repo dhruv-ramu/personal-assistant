@@ -133,6 +133,9 @@ def run_scheduler_once(
             from della.integrations import google_calendar
 
             google_calendar.enqueue_due_syncs(s, settings, now())
+        from della.domain import proactive
+
+        proactive.run_due(s, now())
         heartbeat.beat(s, "scheduler", scheduler_id, now(), reclaimed)
     if reclaimed["retry"] or reclaimed["dead"]:
         log.warning("reclaimed expired leases", extra=reclaimed)

@@ -45,8 +45,14 @@ Original order:
 Google Calendar (read-only, production OAuth) → Contacts/People → Drive `drive.file` →
 Canvas (after access approval) → Gmail (after restricted-scope review) → Slack (workspace approval).
 
-## Gate E — proactive chief of staff: rule-based suggestions built (reasons, cooldowns, cap).
+## Gate E — proactive chief of staff: rule-based suggestions built (reasons, cooldowns, cap);
+Della writes first in the thread — morning brief, evening wrap-up, overdue nudges (ADR-0007).
+
+## Messages-style app — one thread (ADR-0006) ✅ (2026-12-22)
+One continuous conversation on iPhone and Mac, iMessage-style UI, reply banners with inline Reply,
+unread badges; Mac app opens on the thread. Contacts duplicate review (on-device). Tasks sorted by
+deadline across pages. Fault-injection tests (B13).
 ## Gate F — production operations: encrypted backups + restore drill and AI cost alarm built;
 VPS, Caddy TLS in production, offsite copy and an external monitor need a server (owner).
 
-See `backlog.md` for the itemised list.
+See `backlog.md` for what is open (rewritten 2026-12-22).

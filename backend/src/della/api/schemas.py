@@ -161,6 +161,11 @@ class NotificationSettingsPatchIn(_In):
     morning_checkin_time: HHMM | None = None
     evening_review_enabled: bool | None = None
     evening_review_time: HHMM | None = None
+    thread_brief_enabled: bool | None = None
+    thread_brief_time: HHMM | None = None
+    thread_wrap_enabled: bool | None = None
+    thread_wrap_time: HHMM | None = None
+    thread_nudges_enabled: bool | None = None
 
 
 class PolicyPatchIn(_In):
