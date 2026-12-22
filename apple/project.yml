@@ -4,6 +4,7 @@ options:
   bundleIdPrefix: com.example.della   # placeholder: replace with your own reverse-DNS prefix
   deploymentTarget:
     iOS: "18.0"
+    macOS: "15.0"
   createIntermediateGroups: true
 packages:
   DellaKit:
@@ -116,6 +117,40 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
         GENERATE_INFOPLIST_FILE: NO
         SKIP_INSTALL: YES
+  DellaMac:
+    type: application
+    platform: macOS
+    sources:
+      - path: macOS
+    dependencies:
+      - package: DellaKit
+        product: DellaCore
+      - package: DellaKit
+        product: DellaUI
+    info:
+      path: macOS/Info.plist
+      properties:
+        CFBundleDisplayName: Della
+        LSUIElement: true
+        DellaDefaultServerURL: $(DELLA_DEFAULT_SERVER_URL)
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+    entitlements:
+      path: macOS/DellaMac.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.network.client: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(DELLA_BUNDLE_ID).mac
+        GENERATE_INFOPLIST_FILE: NO
+        DELLA_DEFAULT_SERVER_URL: http://localhost:8000
+        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGN_STYLE: Manual
+        DEVELOPMENT_TEAM: ""
+    configFiles:
+      Debug: Signing.xcconfig
+      Release: Signing.xcconfig
   DellaUITests:
     type: bundle.ui-testing
     platform: iOS
@@ -132,6 +167,10 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
         GENERATE_INFOPLIST_FILE: YES
 schemes:
+  DellaMac:
+    build:
+      targets:
+        DellaMac: all
   Della:
     build:
       targets:
